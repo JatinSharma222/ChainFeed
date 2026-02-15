@@ -39,3 +39,13 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Environment — catch plain .env too
+.env
+
+# Anchor / Rust build artifacts (Week 2)
+target/
+.anchor/
+test-ledger/
+**/*.so
+**/*.wasm

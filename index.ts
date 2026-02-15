@@ -1,3 +1,7 @@
+import 'react-native-get-random-values'; 
+import 'react-native-url-polyfill/auto'; 
+import { TextDecoder, TextEncoder } from 'text-encoding'; global.TextDecoder = TextDecoder; global.TextEncoder = TextEncoder;
+
 import { registerRootComponent } from 'expo';
 
 import App from './App';
