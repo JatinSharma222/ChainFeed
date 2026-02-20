@@ -10,13 +10,15 @@ import {
   FlatList,
   StyleSheet,
   Pressable,
-  SafeAreaView,
   StatusBar,
   Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { colors, fonts, radii, spacing, shadows } from '@/constants/tokens';
 import { PostCard, type Post } from '@/components/PostCard';
+import { WalletButton } from '@/components/WalletButton';
+import { useWallet } from '@/hooks/useWallet';
 
 // ─── Mock posts ───────────────────────────────────────────────────────────────
 // Swap this array for a real Helius RPC fetch in Week 2.
@@ -125,9 +127,8 @@ export default function FeedScreen() {
   const [sortMode, setSortMode] = useState<SortMode>('recent');
   const [activeNav, setActiveNav] = useState<NavTab>('feed');
 
-  // Wallet connection — hardcoded false for now, wired up via MWA in Week 2
-  const isConnected = false;
-  const connectedWallet: string | null = null;
+  const { walletAddress, isWalletConnected } = useWallet();
+  const connectedWallet = walletAddress;
 
   const sorted = sortPosts(MOCK_POSTS, sortMode);
 
@@ -155,26 +156,7 @@ export default function FeedScreen() {
       <View style={styles.header}>
         <Text style={styles.wordmark}>ChainFeed</Text>
 
-        {/* Wallet button — DESIGN.md §07.2 */}
-        <Pressable
-          style={({ pressed }) => [
-            styles.walletBtn,
-            isConnected ? styles.walletConnected : styles.walletDisconnected,
-            pressed && { opacity: 0.85 },
-          ]}
-          onPress={() => console.log('Connect wallet — Week 2')}
-        >
-          {isConnected && connectedWallet ? (
-            <View style={styles.walletInner}>
-              <View style={styles.greenDot} />
-              <Text style={styles.walletAddress}>
-                {connectedWallet.slice(0, 4)}...{connectedWallet.slice(-4)}
-              </Text>
-            </View>
-          ) : (
-            <Text style={styles.walletLabel}>Connect Wallet</Text>
-          )}
-        </Pressable>
+        <WalletButton />
       </View>
 
       {/* ── Sort tabs ──────────────────────────────────────────────────── */}
@@ -274,42 +256,6 @@ const styles = StyleSheet.create({
     fontFamily: fonts.display,
     fontSize: 22,
     letterSpacing: -0.44,            // -0.02em at 22px
-    color: colors.textPrimary,
-  },
-
-  // Wallet button — DESIGN.md §07.2
-  walletBtn: {
-    borderRadius: radii.pill,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-  },
-  walletDisconnected: {
-    backgroundColor: colors.brand,
-  },
-  walletConnected: {
-    backgroundColor: colors.bgElevated,
-    borderWidth: 1,
-    borderColor: colors.borderSoft,
-  },
-  walletLabel: {
-    fontFamily: fonts.bodySemiBold,
-    fontSize: 13,
-    color: colors.textOnBrand,
-  },
-  walletInner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  greenDot: {
-    width: 7,
-    height: 7,
-    borderRadius: radii.circle,
-    backgroundColor: colors.success,
-  },
-  walletAddress: {
-    fontFamily: fonts.mono,
-    fontSize: 13,
     color: colors.textPrimary,
   },
 

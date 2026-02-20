@@ -1,13 +1,13 @@
 // providers/WalletProvider.tsx
-// Minimal connection wrapper — avoids native MWA module crash in Expo Go.
-// We'll add full wallet signing (MWA) in Week 2 with a custom development build.
+// Provides the Solana RPC connection to every screen via useConnection().
+// Wallet state (address, connect, disconnect) lives in useAppStore + useWallet hook —
+// we don't need a separate wallet context because Zustand handles it globally.
 
 import { type ReactNode, createContext, useContext, useMemo } from 'react';
 import { Connection } from '@solana/web3.js';
 import { HELIUS_RPC_URL } from '@/constants';
 
 // ─── Connection context ───────────────────────────────────────────────────────
-// Gives every screen access to the Solana RPC connection via useConnection()
 
 interface ConnectionContextValue {
   connection: Connection;
@@ -16,6 +16,7 @@ interface ConnectionContextValue {
 const ConnectionContext = createContext<ConnectionContextValue | null>(null);
 
 // ─── Hook ─────────────────────────────────────────────────────────────────────
+// Usage: const { connection } = useConnection();
 
 export function useConnection(): ConnectionContextValue {
   const ctx = useContext(ConnectionContext);
@@ -32,7 +33,7 @@ interface WalletProviderProps {
 }
 
 export function WalletProvider({ children }: WalletProviderProps) {
-  // Memoize so the Connection object isn't recreated on every render
+  // Memoized so the Connection object isn't recreated on every render
   const connection = useMemo(
     () => new Connection(HELIUS_RPC_URL, 'confirmed'),
     []
