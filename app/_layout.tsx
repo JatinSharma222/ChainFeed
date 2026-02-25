@@ -5,6 +5,7 @@
 // ─── 1. Polyfills (always first) ─────────────────────────────────────────────
 import 'react-native-get-random-values';
 import 'react-native-url-polyfill/auto';
+import '../global.css';
 
 // ─── 2. React & Expo ─────────────────────────────────────────────────────────
 import { useEffect } from 'react';
@@ -27,10 +28,13 @@ import {
   DMMono_500Medium,
 } from '@expo-google-fonts/dm-mono';
 
-// ─── 3. Wallet provider ───────────────────────────────────────────────────────
+// ─── 3. Safe area — must wrap everything to handle Android nav bar insets ─────
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+
+// ─── 4. Wallet provider ───────────────────────────────────────────────────────
 import { WalletProvider } from '@/providers/WalletProvider';
 
-// ─── 4. Design tokens ─────────────────────────────────────────────────────────
+// ─── 5. Design tokens ─────────────────────────────────────────────────────────
 import { colors } from '@/constants/tokens';
 
 // Keep splash screen visible while fonts load
@@ -59,41 +63,46 @@ export default function RootLayout() {
   // Show a warm loading indicator while fonts load
   if (!fontsLoaded && !fontError) {
     return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator color={colors.brand} />
-      </View>
+      <SafeAreaProvider>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator color={colors.brand} />
+        </View>
+      </SafeAreaProvider>
     );
   }
 
   return (
-    // WalletProvider wraps everything so any screen can call useWallet()
-    <WalletProvider>
-      <Stack
-        screenOptions={{
-          // Hide the default Expo header — we build our own per-screen
-          headerShown: false,
-          // Warm background so there's no white flash between screens
-          contentStyle: { backgroundColor: colors.bgBase },
-          // Page transition: fade + slight slide up (matches DESIGN.md §08)
-          animation: 'fade',
-        }}
-      >
-        {/* Feed screen (home) */}
-        <Stack.Screen name="index" />
-
-        {/* Create post — slides up as a modal */}
-        <Stack.Screen
-          name="post/create"
-          options={{
-            presentation: 'modal',
-            animation: 'slide_from_bottom',
+    // SafeAreaProvider must be the outermost wrapper — handles system insets on all screens
+    <SafeAreaProvider>
+      {/* WalletProvider wraps everything so any screen can call useWallet() */}
+      <WalletProvider>
+        <Stack
+          screenOptions={{
+            // Hide the default Expo header — we build our own per-screen
+            headerShown: false,
+            // Warm background so there's no white flash between screens
+            contentStyle: { backgroundColor: colors.bgBase },
+            // Page transition: fade + slight slide up (matches DESIGN.md §08)
+            animation: 'fade',
           }}
-        />
+        >
+          {/* Feed screen (home) */}
+          <Stack.Screen name="index" />
 
-        {/* Wallet profile — standard push navigation */}
-        <Stack.Screen name="profile/[wallet]" />
-      </Stack>
-    </WalletProvider>
+          {/* Create post — slides up as a modal */}
+          <Stack.Screen
+            name="post/create"
+            options={{
+              presentation: 'modal',
+              animation: 'slide_from_bottom',
+            }}
+          />
+
+          {/* Wallet profile — standard push navigation */}
+          <Stack.Screen name="profile/[wallet]" />
+        </Stack>
+      </WalletProvider>
+    </SafeAreaProvider>
   );
 }
 

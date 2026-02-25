@@ -34,11 +34,16 @@
               "scheme": "chainfeed"
             }
           ],
-          "category": ["BROWSABLE", "DEFAULT"]
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
         },
         {
           "action": "ASSOCIATE_WALLETS",
-          "category": ["DEFAULT"]
+          "category": [
+            "DEFAULT"
+          ]
         }
       ]
     },
@@ -60,7 +65,8 @@
       ],
       [
         "./plugins/withSingleTaskMode"
-      ]
+      ],
+      "expo-font"
     ],
     "extra": {
       "router": {},
