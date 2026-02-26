@@ -1,75 +1,26 @@
 // app/profile/[wallet].tsx
 // Wallet profile screen — shows a wallet's posts, rep score, and stats.
 // Spec: DESIGN.md §07.10 (Profile Screen) + §07.7 (Reputation Badge).
-// Uses mock data for now — real fetch wired in Week 2.
 
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
   FlatList,
   StyleSheet,
   Pressable,
-  SafeAreaView,
-  StatusBar,
+  ActivityIndicator,
+  Linking,
   Share,
   Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context'; // ← correct import
 import { useRouter, useLocalSearchParams } from 'expo-router';
-import { colors, fonts, radii, spacing, shadows } from '@/constants/tokens';
-import { PostCard, type Post } from '@/components/PostCard';
+import { colors, fonts, radii, spacing } from '@/constants/tokens';
+import PostCard from '@/components/PostCard';
+import { fetchPostsByWallet, PostAccount } from '@/lib/anchor';
 import { calculateReputation } from '@/lib/reputation';
-
-// ─── Mock data ────────────────────────────────────────────────────────────────
-// Replace with real Helius RPC fetch filtered by wallet in Week 2.
-
-const MOCK_PROFILE_POSTS: Post[] = [
-  {
-    id: 'p1',
-    author: '8xA1b2c3D4e5F6g7H8i9J0kL1mN2oP3qR4sT5u',
-    content:
-      'Just staked my first post on ChainFeed. The idea that spam costs real SOL is the most interesting anti-spam mechanic I have seen in web3 social.',
-    timestamp: Math.floor(Date.now() / 1000) - 180,
-    stakeAmount: 1_000_000,
-    tipsReceived: 5_000_000,
-    spamCount: 0,
-    isRemoved: false,
-    arweaveTxId: 'abc123',
-  },
-  {
-    id: 'p2',
-    author: '8xA1b2c3D4e5F6g7H8i9J0kL1mN2oP3qR4sT5u',
-    content:
-      'Arweave permanent storage for social posts is underrated. Your content literally cannot be deleted. That is a fundamentally different promise.',
-    timestamp: Math.floor(Date.now() / 1000) - 7200,
-    stakeAmount: 1_000_000,
-    tipsReceived: 3_000_000,
-    spamCount: 0,
-    isRemoved: false,
-    arweaveTxId: 'def456',
-  },
-  {
-    id: 'p3',
-    author: '8xA1b2c3D4e5F6g7H8i9J0kL1mN2oP3qR4sT5u',
-    content:
-      'Reputation earned from real onchain tips actually means something. This is the right model for social credibility.',
-    timestamp: Math.floor(Date.now() / 1000) - 86400,
-    stakeAmount: 1_000_000,
-    tipsReceived: 12_000_000,
-    spamCount: 0,
-    isRemoved: false,
-    arweaveTxId: 'ghi789',
-  },
-];
-
-// Mock profile stats — replace with real counts from Helius in Week 2
-const MOCK_STATS = {
-  postsCount: 3,
-  followersCount: 142,
-  followingCount: 38,
-  totalTipsReceived: 20_000_000, // lamports
-  spamReports: 0,
-};
+import { NETWORK } from '@/constants';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -115,7 +66,7 @@ const badgeStyles = StyleSheet.create({
     borderRadius: radii.pill,
     paddingHorizontal: 14,
     paddingVertical: 6,
-    alignSelf: 'flex-start',         // don't stretch full width
+    alignSelf: 'flex-start',
   },
   label: {
     fontFamily: fonts.bodySemiBold,
@@ -170,37 +121,65 @@ const statStyles = StyleSheet.create({
 export default function ProfileScreen() {
   const router = useRouter();
   const { wallet } = useLocalSearchParams<{ wallet: string }>();
+
+  const walletAddress = wallet ?? '';
+
+  // ── State ─────────────────────────────────────────────────────────────────
+  const [posts, setPosts] = useState<PostAccount[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  // Use the wallet param, fall back to a placeholder if missing
-  const walletAddress = wallet ?? '8xA1b2c3D4e5F6g7H8i9J0kL1mN2oP3qR4sT5u';
+  // ── Fetch posts for this wallet ───────────────────────────────────────────
+  const loadPosts = useCallback(async () => {
+    if (!walletAddress) return;
+    try {
+      setLoading(true);
+      setError(null);
+      const fetched = await fetchPostsByWallet(walletAddress);
+      setPosts(fetched);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load profile';
+      setError(msg);
+      console.error('ProfileScreen fetch error:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [walletAddress]);
 
-  // Calculate rep score from DESIGN.md formula (lib/reputation.ts)
-  const repScore = calculateReputation(
-    MOCK_STATS.postsCount,
-    MOCK_STATS.totalTipsReceived,
-    MOCK_STATS.spamReports,
-  );
+  useEffect(() => {
+    loadPosts();
+  }, [loadPosts]);
 
-  // Filter posts to only show this wallet's posts
-  const walletPosts = MOCK_PROFILE_POSTS.filter(
-    (p) => p.author === walletAddress
-  );
+  // ── Computed stats from real posts ────────────────────────────────────────
+  // We derive everything from the fetched posts — no separate stats call needed.
+  const totalTipsReceived = posts.reduce((sum, p) => sum + p.tipsReceived, 0);
+  const totalSpamReports  = posts.reduce((sum, p) => sum + p.spamCount, 0);
+  const repScore = calculateReputation(posts.length, totalTipsReceived, totalSpamReports);
+
+  // ── Handlers ──────────────────────────────────────────────────────────────
 
   const handleCopyAddress = async () => {
-    // Share sheet as a cross-platform way to copy/share the address
     await Share.share({ message: walletAddress });
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleViewExplorer = () => {
-    // TODO Week 2: open Solana explorer link in browser
-    console.log('Open explorer:', walletAddress);
+  const handleViewExplorer = async () => {
+    // Build the correct explorer URL based on network (devnet vs mainnet)
+    const cluster = (NETWORK as string) === 'mainnet-beta' ? '' : `?cluster=${NETWORK}`;
+    const url = `https://explorer.solana.com/address/${walletAddress}${cluster}`;
+    const canOpen = await Linking.canOpenURL(url);
+    if (canOpen) {
+      await Linking.openURL(url);
+    } else {
+      console.warn('Cannot open URL:', url);
+    }
   };
 
-  // ── Profile header rendered as FlatList ListHeaderComponent
-  // so it scrolls away with the posts naturally
+  // ── Profile header ────────────────────────────────────────────────────────
+  // Rendered as FlatList ListHeaderComponent so it scrolls with posts.
+
   const ProfileHeader = () => (
     <View style={styles.profileHeader}>
 
@@ -211,23 +190,23 @@ export default function ProfileScreen() {
         <View style={styles.avatarWrap}>
           <View style={styles.avatar}>
             <Text style={styles.avatarText}>
-              {avatarInitials(walletAddress)}
+              {walletAddress ? avatarInitials(walletAddress) : '??'}
             </Text>
           </View>
         </View>
 
-        {/* Stats — Posts / Followers / Following */}
+        {/* Stats — derived from real posts */}
         <View style={styles.statsRow}>
           <StatChip
-            value={formatCount(MOCK_STATS.postsCount)}
+            value={loading ? '—' : formatCount(posts.length)}
             label="Posts"
           />
           <StatChip
-            value={formatCount(MOCK_STATS.followersCount)}
+            value="—"
             label="Followers"
           />
           <StatChip
-            value={formatCount(MOCK_STATS.followingCount)}
+            value="—"
             label="Following"
           />
         </View>
@@ -238,18 +217,22 @@ export default function ProfileScreen() {
         {shortenAddress(walletAddress)}
       </Text>
 
-      {/* Total earned */}
-      <Text style={styles.totalEarned}>
-        <Text style={styles.totalEarnedAmount}>
-          {lamportsToSol(MOCK_STATS.totalTipsReceived)} SOL
+      {/* Total earned — only show once loaded */}
+      {!loading && (
+        <Text style={styles.totalEarned}>
+          <Text style={styles.totalEarnedAmount}>
+            {lamportsToSol(totalTipsReceived)} SOL
+          </Text>
+          {' '}earned from tips
         </Text>
-        {' '}earned from tips
-      </Text>
+      )}
 
       {/* REP badge */}
-      <View style={styles.badgeRow}>
-        <RepBadge score={repScore} />
-      </View>
+      {!loading && (
+        <View style={styles.badgeRow}>
+          <RepBadge score={repScore} />
+        </View>
+      )}
 
       {/* Action buttons — DESIGN.md §07.10 */}
       <View style={styles.actionRow}>
@@ -276,17 +259,40 @@ export default function ProfileScreen() {
         </Pressable>
       </View>
 
-      {/* Divider before posts */}
-      <View style={styles.sectionDivider} />
-      <Text style={styles.sectionLabel}>Posts</Text>
+      {/* Loading indicator */}
+      {loading && (
+        <View style={styles.loadingRow}>
+          <ActivityIndicator size="small" color={colors.brand} />
+          <Text style={styles.loadingText}>Loading posts...</Text>
+        </View>
+      )}
+
+      {/* Error state */}
+      {error && !loading && (
+        <View style={styles.errorRow}>
+          <Text style={styles.errorText}>{error}</Text>
+          <Pressable onPress={loadPosts} style={styles.retryBtn}>
+            <Text style={styles.retryText}>Retry</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {/* Divider before posts list */}
+      {!loading && !error && (
+        <>
+          <View style={styles.sectionDivider} />
+          <Text style={styles.sectionLabel}>Posts</Text>
+        </>
+      )}
     </View>
   );
 
-  return (
-    <SafeAreaView style={styles.safe}>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.bgBase} />
+  // ── Render ────────────────────────────────────────────────────────────────
 
-      {/* ── Back header ───────────────────────────────────────────────── */}
+  return (
+    <SafeAreaView style={styles.safe} edges={['top']}>
+
+      {/* Back header */}
       <View style={styles.header}>
         <Pressable
           style={({ pressed }) => [styles.backBtn, pressed && { opacity: 0.6 }]}
@@ -301,16 +307,15 @@ export default function ProfileScreen() {
         <View style={styles.headerRight} />
       </View>
 
-      {/* ── Posts list with profile header ────────────────────────────── */}
+      {/* Posts list with profile header */}
       <FlatList
-        data={walletPosts}
-        keyExtractor={(item) => item.id}
+        data={loading ? [] : posts}  // don't render posts while loading
+        keyExtractor={(item) => item.publicKey}
         renderItem={({ item }) => (
           <PostCard
             post={item}
-            isCurrentUser={false}
-            onTip={(id) => console.log('Tip:', id)}
-            onReport={(id) => console.log('Report:', id)}
+            currentWallet={null}
+            onRefresh={loadPosts}
           />
         )}
         ListHeaderComponent={<ProfileHeader />}
@@ -318,12 +323,15 @@ export default function ProfileScreen() {
         ItemSeparatorComponent={() => <View style={{ height: spacing.md }} />}
         showsVerticalScrollIndicator={false}
         ListEmptyComponent={
-          <View style={styles.empty}>
-            <Text style={styles.emptyTitle}>No posts yet</Text>
-            <Text style={styles.emptySub}>
-              This wallet hasn't posted onchain
-            </Text>
-          </View>
+          // Only show empty state when not loading and no error
+          !loading && !error ? (
+            <View style={styles.empty}>
+              <Text style={styles.emptyTitle}>No posts yet</Text>
+              <Text style={styles.emptySub}>
+                This wallet hasn't posted onchain
+              </Text>
+            </View>
+          ) : null
         }
       />
     </SafeAreaView>
@@ -372,7 +380,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.02 * 13,
   },
   headerRight: {
-    minWidth: 60,                    // balances the back button on the left
+    minWidth: 60,
   },
 
   // Profile header section
@@ -428,7 +436,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
   },
   totalEarnedAmount: {
-    fontFamily: fonts.monoMedium,    // DM Mono for SOL amounts — always
+    fontFamily: fonts.monoMedium,
     fontSize: 13,
     color: colors.textPrimary,
   },
@@ -469,6 +477,42 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bodySemiBold,
     fontSize: 13,
     color: colors.textPrimary,
+  },
+
+  // Loading state
+  loadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.lg,
+  },
+  loadingText: {
+    fontFamily: fonts.body,
+    fontSize: 14,
+    color: colors.textSecondary,
+  },
+
+  // Error state
+  errorRow: {
+    paddingVertical: spacing.lg,
+    gap: spacing.sm,
+  },
+  errorText: {
+    fontFamily: fonts.body,
+    fontSize: 14,
+    color: colors.danger,
+  },
+  retryBtn: {
+    alignSelf: 'flex-start',
+    backgroundColor: colors.brandMuted,
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  retryText: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 13,
+    color: colors.brand,
   },
 
   // Section divider + label

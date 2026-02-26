@@ -2,14 +2,13 @@
 // Anchor client — builds raw transactions for the chain_feed program.
 // No @coral-xyz/anchor needed — we talk directly to the program via @solana/web3.js.
 
-import { Buffer } from 'buffer'; // ← FIX: must be first import
+import { Buffer } from 'buffer'; // ← must be first import
 import {
   Connection,
   PublicKey,
   Transaction,
   TransactionInstruction,
   SystemProgram,
-  LAMPORTS_PER_SOL,
 } from '@solana/web3.js';
 import { PROGRAM_ID, HELIUS_RPC_URL, TREASURY_WALLET, STAKE_AMOUNT_LAMPORTS } from '../constants';
 
@@ -38,12 +37,11 @@ const DISCRIMINATORS = {
   postAccount:  Buffer.from([85, 236, 139, 84, 240, 243, 196, 23]),
 };
 
-const PROGRAM_PUBKEY    = new PublicKey(PROGRAM_ID);
-const TREASURY_PUBKEY   = new PublicKey(TREASURY_WALLET);
+const PROGRAM_PUBKEY  = new PublicKey(PROGRAM_ID);
+const TREASURY_PUBKEY = new PublicKey(TREASURY_WALLET);
 
 // ─── Connection ───────────────────────────────────────────────────────────────
 
-// Singleton connection — reuse across the app
 let _connection: Connection | null = null;
 
 export function getConnection(): Connection {
@@ -63,7 +61,6 @@ export async function derivePostPDA(
   authorPubkey: PublicKey,
   timestamp: number
 ): Promise<[PublicKey, number]> {
-  // Convert timestamp to 8-byte little-endian buffer (matches Rust i64)
   const tsBuf = Buffer.alloc(8);
   tsBuf.writeBigInt64LE(BigInt(timestamp));
 
@@ -78,11 +75,12 @@ export async function derivePostPDA(
 /**
  * Decodes raw account data bytes into a PostAccount object.
  * Layout (matches Rust struct field order):
- *   [0..8]   discriminator (8 bytes)
- *   [8..40]  author Pubkey (32 bytes)
- *   [40..44] content string length (u32 LE, 4 bytes)
+ *   [0..8]       discriminator (8 bytes)
+ *   [8..40]      author Pubkey (32 bytes)
+ *   [40..44]     content string length (u32 LE, 4 bytes)
  *   [44..44+len] content string (UTF-8 bytes)
- *   ...      timestamp i64, stake_amount u64, tips_received u64, spam_count u8, is_removed bool, bump u8
+ *   ...          timestamp i64, stake_amount u64, tips_received u64,
+ *                spam_count u8, is_removed bool, bump u8
  */
 export function decodePostAccount(
   pdaAddress: string,
@@ -159,8 +157,6 @@ export async function buildStakeAndPostTx(
   const connection = getConnection();
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
 
-  // Encode instruction data:
-  // discriminator (8) + content string length (4) + content bytes + timestamp (8)
   const contentBytes = Buffer.from(content, 'utf8');
   const tsBuf = Buffer.alloc(8);
   tsBuf.writeBigInt64LE(BigInt(timestamp));
@@ -178,9 +174,9 @@ export async function buildStakeAndPostTx(
   const instruction = new TransactionInstruction({
     programId: PROGRAM_PUBKEY,
     keys: [
-      { pubkey: authorPubkey,              isSigner: true,  isWritable: true },
-      { pubkey: postPDA,                   isSigner: false, isWritable: true },
-      { pubkey: SystemProgram.programId,   isSigner: false, isWritable: false },
+      { pubkey: authorPubkey,            isSigner: true,  isWritable: true },
+      { pubkey: postPDA,                 isSigner: false, isWritable: true },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
     ],
     data: instructionData,
   });
@@ -207,7 +203,6 @@ export async function buildTipPostTx(
   const connection = getConnection();
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
 
-  // Encode: discriminator (8) + amount u64 (8)
   const amountBuf = Buffer.alloc(8);
   amountBuf.writeBigUInt64LE(BigInt(amountLamports));
 
@@ -272,8 +267,8 @@ export async function buildReportSpamTx(
 // ─── Feed Fetcher ─────────────────────────────────────────────────────────────
 
 /**
- * Fetches ALL PostAccount PDAs from the program via getProgramAccounts.
- * Uses the 8-byte discriminator as a memcmp filter so we only get PostAccounts.
+ * Fetches ALL PostAccount PDAs from the program.
+ * Uses the 8-byte discriminator as a memcmp filter.
  */
 export async function fetchAllPosts(): Promise<PostAccount[]> {
   const connection = getConnection();
@@ -281,7 +276,6 @@ export async function fetchAllPosts(): Promise<PostAccount[]> {
   const accounts = await connection.getProgramAccounts(PROGRAM_PUBKEY, {
     filters: [
       {
-        // Filter by PostAccount discriminator at offset 0
         memcmp: {
           offset: 0,
           bytes: DISCRIMINATORS.postAccount.toString('base64'),
@@ -299,6 +293,58 @@ export async function fetchAllPosts(): Promise<PostAccount[]> {
       posts.push(decoded);
     }
   }
+
+  return posts;
+}
+
+/**
+ * Fetches all PostAccount PDAs by a specific wallet address.
+ * Uses a second memcmp filter on the author field (offset 8, right after discriminator).
+ * Much faster than fetchAllPosts + client-side filter for large feeds.
+ */
+export async function fetchPostsByWallet(walletAddress: string): Promise<PostAccount[]> {
+  const connection = getConnection();
+
+  // Validate the address before hitting the RPC
+  let authorPubkey: PublicKey;
+  try {
+    authorPubkey = new PublicKey(walletAddress);
+  } catch {
+    console.warn('fetchPostsByWallet: invalid wallet address', walletAddress);
+    return [];
+  }
+
+  const accounts = await connection.getProgramAccounts(PROGRAM_PUBKEY, {
+    filters: [
+      {
+        // Filter by PostAccount discriminator at offset 0
+        memcmp: {
+          offset: 0,
+          bytes: DISCRIMINATORS.postAccount.toString('base64'),
+          encoding: 'base64',
+        },
+      },
+      {
+        // Filter by author pubkey at offset 8 (right after the 8-byte discriminator)
+        memcmp: {
+          offset: 8,
+          bytes: authorPubkey.toBase58(), // base58 is the default encoding
+        },
+      },
+    ],
+  });
+
+  const posts: PostAccount[] = [];
+
+  for (const { pubkey, account } of accounts) {
+    const decoded = decodePostAccount(pubkey.toBase58(), Buffer.from(account.data));
+    if (decoded && !decoded.isRemoved) {
+      posts.push(decoded);
+    }
+  }
+
+  // Sort newest first
+  posts.sort((a, b) => b.timestamp - a.timestamp);
 
   return posts;
 }
