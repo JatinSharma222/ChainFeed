@@ -21,6 +21,7 @@ import PostCard from '@/components/PostCard';
 import { fetchPostsByWallet, PostAccount } from '@/lib/anchor';
 import { calculateReputation } from '@/lib/reputation';
 import { NETWORK } from '@/constants';
+import { useAppStore } from '@/store/useAppStore';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -123,6 +124,7 @@ export default function ProfileScreen() {
   const { wallet } = useLocalSearchParams<{ wallet: string }>();
 
   const walletAddress = wallet ?? '';
+  const connectedWallet = useAppStore((s) => s.walletAddress); // to detect own posts
 
   // ── State ─────────────────────────────────────────────────────────────────
   const [posts, setPosts] = useState<PostAccount[]>([]);
@@ -314,7 +316,7 @@ export default function ProfileScreen() {
         renderItem={({ item }) => (
           <PostCard
             post={item}
-            currentWallet={null}
+            currentWallet={connectedWallet}
             onRefresh={loadPosts}
           />
         )}

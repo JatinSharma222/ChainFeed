@@ -2,7 +2,8 @@
 // Anchor client — builds raw transactions for the chain_feed program.
 // No @coral-xyz/anchor needed — we talk directly to the program via @solana/web3.js.
 
-import { Buffer } from 'buffer'; // ← must be first import
+import { Buffer } from 'buffer';
+import bs58 from 'bs58';
 import {
   Connection,
   PublicKey,
@@ -238,7 +239,6 @@ export async function buildTipPostTx(
 export async function buildReportSpamTx(
   reporterPubkey: PublicKey,
   postPDA: PublicKey,
-  authorPubkey: PublicKey
 ): Promise<Transaction> {
   const connection = getConnection();
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
@@ -246,11 +246,10 @@ export async function buildReportSpamTx(
   const instruction = new TransactionInstruction({
     programId: PROGRAM_PUBKEY,
     keys: [
-      { pubkey: reporterPubkey,          isSigner: true,  isWritable: false },
-      { pubkey: authorPubkey,            isSigner: false, isWritable: true },
-      { pubkey: postPDA,                 isSigner: false, isWritable: true },
-      { pubkey: TREASURY_PUBKEY,         isSigner: false, isWritable: true },
-      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      { pubkey: reporterPubkey,          isSigner: true,  isWritable: true  }, // reporter
+      { pubkey: postPDA,                 isSigner: false, isWritable: true  }, // post_account
+      { pubkey: TREASURY_PUBKEY,         isSigner: false, isWritable: true  }, // treasury
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false }, // system_program
     ],
     data: DISCRIMINATORS.reportSpam,
   });
@@ -262,6 +261,48 @@ export async function buildReportSpamTx(
   tx.feePayer = reporterPubkey;
 
   return tx;
+}
+
+// ─── Instruction-only Builders ────────────────────────────────────────────────
+// These return just the TransactionInstruction with NO network calls.
+// Use these inside a transact() callback so you can fetch a fresh blockhash
+// right before signing — avoids "Blockhash not found" errors after MWA opens.
+
+export function buildReportSpamInstruction(
+  reporterPubkey: PublicKey,
+  postPDA: PublicKey,
+): TransactionInstruction {
+  return new TransactionInstruction({
+    programId: PROGRAM_PUBKEY,
+    keys: [
+      { pubkey: reporterPubkey,          isSigner: true,  isWritable: true  }, // reporter
+      { pubkey: postPDA,                 isSigner: false, isWritable: true  }, // post_account
+      { pubkey: TREASURY_PUBKEY,         isSigner: false, isWritable: true  }, // treasury
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false }, // system_program
+    ],
+    data: DISCRIMINATORS.reportSpam,
+  });
+}
+
+export function buildTipPostInstruction(
+  tipperPubkey: PublicKey,
+  postPDA: PublicKey,
+  authorPubkey: PublicKey,
+  amountLamports: number
+): TransactionInstruction {
+  const amountBuf = Buffer.alloc(8);
+  amountBuf.writeBigUInt64LE(BigInt(amountLamports));
+
+  return new TransactionInstruction({
+    programId: PROGRAM_PUBKEY,
+    keys: [
+      { pubkey: tipperPubkey,            isSigner: true,  isWritable: true },
+      { pubkey: authorPubkey,            isSigner: false, isWritable: true },
+      { pubkey: postPDA,                 isSigner: false, isWritable: true },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    ],
+    data: Buffer.concat([DISCRIMINATORS.tipPost, amountBuf]),
+  });
 }
 
 // ─── Feed Fetcher ─────────────────────────────────────────────────────────────
@@ -276,10 +317,10 @@ export async function fetchAllPosts(): Promise<PostAccount[]> {
   const accounts = await connection.getProgramAccounts(PROGRAM_PUBKEY, {
     filters: [
       {
+        // base58 is the RPC default — more reliable than base64 across providers
         memcmp: {
           offset: 0,
-          bytes: DISCRIMINATORS.postAccount.toString('base64'),
-          encoding: 'base64',
+          bytes: bs58.encode(DISCRIMINATORS.postAccount),
         },
       },
     ],
@@ -317,18 +358,16 @@ export async function fetchPostsByWallet(walletAddress: string): Promise<PostAcc
   const accounts = await connection.getProgramAccounts(PROGRAM_PUBKEY, {
     filters: [
       {
-        // Filter by PostAccount discriminator at offset 0
         memcmp: {
           offset: 0,
-          bytes: DISCRIMINATORS.postAccount.toString('base64'),
-          encoding: 'base64',
+          bytes: bs58.encode(DISCRIMINATORS.postAccount),
         },
       },
       {
         // Filter by author pubkey at offset 8 (right after the 8-byte discriminator)
         memcmp: {
           offset: 8,
-          bytes: authorPubkey.toBase58(), // base58 is the default encoding
+          bytes: authorPubkey.toBase58(),
         },
       },
     ],
