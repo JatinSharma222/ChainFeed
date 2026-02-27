@@ -9,15 +9,16 @@ import {
   FlatList,
   StyleSheet,
   Pressable,
-  ActivityIndicator,
   Linking,
   Share,
-  Platform,
+  useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context'; // ← correct import
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { colors, fonts, radii, spacing } from '@/constants/tokens';
 import PostCard from '@/components/PostCard';
+import SkeletonPostCard from '@/components/SkeletonPostCard';
+import SkeletonBox from '@/components/SkeletonBox';
 import { fetchPostsByWallet, PostAccount } from '@/lib/anchor';
 import { calculateReputation } from '@/lib/reputation';
 import { NETWORK } from '@/constants';
@@ -42,6 +43,59 @@ function formatCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
   return String(n);
+}
+
+// ─── Skeleton Profile Header ──────────────────────────────────────────────────
+// Mirrors the exact layout of ProfileHeader but with shimmer boxes.
+// Shown while posts are loading so the header never looks blank.
+
+function SkeletonProfileHeader() {
+  return (
+    <View style={styles.profileHeader}>
+
+      {/* Avatar + stats row */}
+      <View style={styles.topRow}>
+        {/* Avatar — 72px circle */}
+        <View style={styles.avatarWrap}>
+          <SkeletonBox
+            width={72}
+            height={72}
+            borderRadius={radii.circle}
+          />
+        </View>
+
+        {/* Stat chips — 3 stacked value/label pairs */}
+        <View style={styles.statsRow}>
+          {[0, 1, 2].map((i) => (
+            <View key={i} style={statStyles.chip}>
+              <SkeletonBox width={36} height={18} borderRadius={4} />
+              <SkeletonBox width={52} height={10} borderRadius={4} style={{ marginTop: 6 }} />
+            </View>
+          ))}
+        </View>
+      </View>
+
+      {/* Wallet address */}
+      <SkeletonBox width={140} height={13} borderRadius={4} style={{ marginBottom: spacing.xs }} />
+
+      {/* Total earned line */}
+      <SkeletonBox width={180} height={12} borderRadius={4} style={{ marginBottom: spacing.md }} />
+
+      {/* REP badge */}
+      <SkeletonBox width={100} height={32} borderRadius={radii.pill} style={{ marginBottom: spacing.lg }} />
+
+      {/* Action buttons row */}
+      <View style={styles.actionRow}>
+        <SkeletonBox height={38} borderRadius={radii.pill} style={{ flex: 1 }} />
+        <View style={{ width: spacing.sm }} />
+        <SkeletonBox height={38} borderRadius={radii.pill} style={{ flex: 1 }} />
+      </View>
+
+      {/* Section divider area */}
+      <View style={styles.sectionDivider} />
+      <SkeletonBox width={48} height={11} borderRadius={4} style={{ marginBottom: spacing.md }} />
+    </View>
+  );
 }
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
@@ -122,14 +176,15 @@ const statStyles = StyleSheet.create({
 export default function ProfileScreen() {
   const router = useRouter();
   const { wallet } = useLocalSearchParams<{ wallet: string }>();
+  const { height: screenHeight } = useWindowDimensions();
 
   const walletAddress = wallet ?? '';
-  const connectedWallet = useAppStore((s) => s.walletAddress); // to detect own posts
+  const connectedWallet = useAppStore((s) => s.walletAddress);
 
   // ── State ─────────────────────────────────────────────────────────────────
-  const [posts, setPosts] = useState<PostAccount[]>([]);
+  const [posts, setPosts]   = useState<PostAccount[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError]   = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   // ── Fetch posts for this wallet ───────────────────────────────────────────
@@ -153,11 +208,17 @@ export default function ProfileScreen() {
     loadPosts();
   }, [loadPosts]);
 
-  // ── Computed stats from real posts ────────────────────────────────────────
-  // We derive everything from the fetched posts — no separate stats call needed.
+  // ── Computed stats ────────────────────────────────────────────────────────
   const totalTipsReceived = posts.reduce((sum, p) => sum + p.tipsReceived, 0);
   const totalSpamReports  = posts.reduce((sum, p) => sum + p.spamCount, 0);
   const repScore = calculateReputation(posts.length, totalTipsReceived, totalSpamReports);
+
+  // How many skeleton cards to show — fills the space below the skeleton header.
+  // Profile header is roughly 320px tall; rest fills with cards (~145px each).
+  const PROFILE_HEADER_HEIGHT = 320;
+  const CARD_HEIGHT = 145;
+  const usableHeight = screenHeight - 56 - PROFILE_HEADER_HEIGHT; // 56 = nav header
+  const skeletonCount = Math.max(2, Math.ceil(usableHeight / CARD_HEIGHT));
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
@@ -168,27 +229,19 @@ export default function ProfileScreen() {
   };
 
   const handleViewExplorer = async () => {
-    // Build the correct explorer URL based on network (devnet vs mainnet)
     const cluster = (NETWORK as string) === 'mainnet-beta' ? '' : `?cluster=${NETWORK}`;
     const url = `https://explorer.solana.com/address/${walletAddress}${cluster}`;
     const canOpen = await Linking.canOpenURL(url);
-    if (canOpen) {
-      await Linking.openURL(url);
-    } else {
-      console.warn('Cannot open URL:', url);
-    }
+    if (canOpen) await Linking.openURL(url);
+    else console.warn('Cannot open URL:', url);
   };
 
-  // ── Profile header ────────────────────────────────────────────────────────
-  // Rendered as FlatList ListHeaderComponent so it scrolls with posts.
-
+  // ── Profile header (real data, shown after load) ──────────────────────────
   const ProfileHeader = () => (
     <View style={styles.profileHeader}>
 
       {/* Avatar + stats row */}
       <View style={styles.topRow}>
-
-        {/* Avatar — 72px, DESIGN.md §07.6 */}
         <View style={styles.avatarWrap}>
           <View style={styles.avatar}>
             <Text style={styles.avatarText}>
@@ -197,46 +250,30 @@ export default function ProfileScreen() {
           </View>
         </View>
 
-        {/* Stats — derived from real posts */}
         <View style={styles.statsRow}>
-          <StatChip
-            value={loading ? '—' : formatCount(posts.length)}
-            label="Posts"
-          />
-          <StatChip
-            value="—"
-            label="Followers"
-          />
-          <StatChip
-            value="—"
-            label="Following"
-          />
+          <StatChip value={formatCount(posts.length)} label="Posts" />
+          <StatChip value="—" label="Followers" />
+          <StatChip value="—" label="Following" />
         </View>
       </View>
 
       {/* Wallet address */}
-      <Text style={styles.walletAddress}>
-        {shortenAddress(walletAddress)}
+      <Text style={styles.walletAddress}>{shortenAddress(walletAddress)}</Text>
+
+      {/* Total earned */}
+      <Text style={styles.totalEarned}>
+        <Text style={styles.totalEarnedAmount}>
+          {lamportsToSol(totalTipsReceived)} SOL
+        </Text>
+        {' '}earned from tips
       </Text>
 
-      {/* Total earned — only show once loaded */}
-      {!loading && (
-        <Text style={styles.totalEarned}>
-          <Text style={styles.totalEarnedAmount}>
-            {lamportsToSol(totalTipsReceived)} SOL
-          </Text>
-          {' '}earned from tips
-        </Text>
-      )}
-
       {/* REP badge */}
-      {!loading && (
-        <View style={styles.badgeRow}>
-          <RepBadge score={repScore} />
-        </View>
-      )}
+      <View style={styles.badgeRow}>
+        <RepBadge score={repScore} />
+      </View>
 
-      {/* Action buttons — DESIGN.md §07.10 */}
+      {/* Action buttons */}
       <View style={styles.actionRow}>
         <Pressable
           style={({ pressed }) => [
@@ -261,16 +298,8 @@ export default function ProfileScreen() {
         </Pressable>
       </View>
 
-      {/* Loading indicator */}
-      {loading && (
-        <View style={styles.loadingRow}>
-          <ActivityIndicator size="small" color={colors.brand} />
-          <Text style={styles.loadingText}>Loading posts...</Text>
-        </View>
-      )}
-
       {/* Error state */}
-      {error && !loading && (
+      {error && (
         <View style={styles.errorRow}>
           <Text style={styles.errorText}>{error}</Text>
           <Pressable onPress={loadPosts} style={styles.retryBtn}>
@@ -279,13 +308,9 @@ export default function ProfileScreen() {
         </View>
       )}
 
-      {/* Divider before posts list */}
-      {!loading && !error && (
-        <>
-          <View style={styles.sectionDivider} />
-          <Text style={styles.sectionLabel}>Posts</Text>
-        </>
-      )}
+      {/* Divider + section label before posts */}
+      <View style={styles.sectionDivider} />
+      <Text style={styles.sectionLabel}>Posts</Text>
     </View>
   );
 
@@ -309,33 +334,46 @@ export default function ProfileScreen() {
         <View style={styles.headerRight} />
       </View>
 
-      {/* Posts list with profile header */}
-      <FlatList
-        data={loading ? [] : posts}  // don't render posts while loading
-        keyExtractor={(item) => item.publicKey}
-        renderItem={({ item }) => (
-          <PostCard
-            post={item}
-            currentWallet={connectedWallet}
-            onRefresh={loadPosts}
-          />
-        )}
-        ListHeaderComponent={<ProfileHeader />}
-        contentContainerStyle={styles.list}
-        ItemSeparatorComponent={() => <View style={{ height: spacing.md }} />}
-        showsVerticalScrollIndicator={false}
-        ListEmptyComponent={
-          // Only show empty state when not loading and no error
-          !loading && !error ? (
-            <View style={styles.empty}>
-              <Text style={styles.emptyTitle}>No posts yet</Text>
-              <Text style={styles.emptySub}>
-                This wallet hasn't posted onchain
-              </Text>
-            </View>
-          ) : null
-        }
-      />
+      {/* ── Loading: skeleton header + skeleton cards ── */}
+      {loading ? (
+        <FlatList
+          data={Array.from({ length: skeletonCount }, (_, i) => i)}
+          keyExtractor={(item) => `skeleton-${item}`}
+          renderItem={() => <SkeletonPostCard />}
+          ListHeaderComponent={<SkeletonProfileHeader />}
+          contentContainerStyle={styles.list}
+          ItemSeparatorComponent={() => <View style={{ height: spacing.md }} />}
+          scrollEnabled={false}
+          showsVerticalScrollIndicator={false}
+        />
+      ) : (
+        /* ── Real data ── */
+        <FlatList
+          data={posts}
+          keyExtractor={(item) => item.publicKey}
+          renderItem={({ item }) => (
+            <PostCard
+              post={item}
+              currentWallet={connectedWallet}
+              onRefresh={loadPosts}
+            />
+          )}
+          ListHeaderComponent={<ProfileHeader />}
+          contentContainerStyle={styles.list}
+          ItemSeparatorComponent={() => <View style={{ height: spacing.md }} />}
+          showsVerticalScrollIndicator={false}
+          ListEmptyComponent={
+            !error ? (
+              <View style={styles.empty}>
+                <Text style={styles.emptyTitle}>No posts yet</Text>
+                <Text style={styles.emptySub}>
+                  This wallet hasn't posted onchain
+                </Text>
+              </View>
+            ) : null
+          }
+        />
+      )}
     </SafeAreaView>
   );
 }
@@ -479,19 +517,6 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bodySemiBold,
     fontSize: 13,
     color: colors.textPrimary,
-  },
-
-  // Loading state
-  loadingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.lg,
-  },
-  loadingText: {
-    fontFamily: fonts.body,
-    fontSize: 14,
-    color: colors.textSecondary,
   },
 
   // Error state

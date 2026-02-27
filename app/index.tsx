@@ -8,21 +8,39 @@ import {
   FlatList,
   TouchableOpacity,
   StyleSheet,
-  ActivityIndicator,
   RefreshControl,
   StatusBar,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useFeed, SortMode } from '../hooks/useFeed';
 import { useAppStore } from '../store/useAppStore';
 import PostCard from '../components/PostCard';
+import SkeletonPostCard from '../components/SkeletonPostCard';
 import { WalletButton } from '../components/WalletButton';
 import { PostAccount } from '../lib/anchor';
 import { colors, fonts, spacing, radii, shadows } from '../constants/tokens';
 
+// ─── How many skeleton cards to show ─────────────────────────────────────────
+// Each card is ~145px tall (content + padding + separator).
+// We calculate enough to fill the visible screen so nothing looks empty.
+
+const CARD_APPROX_HEIGHT = 145; // px — close enough for any Android screen
+const SORT_TABS_HEIGHT    = 44;
+const HEADER_HEIGHT       = 56;
+const BOTTOM_NAV_HEIGHT   = 64;
+
+function getSkeletonCount(screenHeight: number): number {
+  const usable = screenHeight - HEADER_HEIGHT - SORT_TABS_HEIGHT - BOTTOM_NAV_HEIGHT;
+  return Math.ceil(usable / CARD_APPROX_HEIGHT) + 1; // +1 so it always overflows slightly
+}
+
+// ─── Screen ───────────────────────────────────────────────────────────────────
+
 export default function FeedScreen() {
   const router = useRouter();
+  const { height: screenHeight } = useWindowDimensions();
   const walletAddress = useAppStore((s) => s.walletAddress);
 
   const {
@@ -34,6 +52,9 @@ export default function FeedScreen() {
     setSortMode,
     refresh,
   } = useFeed();
+
+  // How many skeleton cards to render while loading
+  const skeletonCount = getSkeletonCount(screenHeight);
 
   // ── Render helpers ──────────────────────────────────────────────────────────
 
@@ -61,7 +82,7 @@ export default function FeedScreen() {
   );
 
   const ListEmpty = () => {
-    if (loading) return null; // skeleton handled above
+    if (loading) return null;
     return (
       <View style={styles.emptyState}>
         <Text style={styles.emptyIcon}>◈</Text>
@@ -83,6 +104,23 @@ export default function FeedScreen() {
       </View>
     );
   };
+
+  // ── Skeleton feed (shown while loading initial data) ────────────────────────
+  // Renders the sort tabs header + screen-filling skeleton cards in a FlatList
+  // so the layout is identical to the real feed — no jarring layout shift.
+
+  const SkeletonFeed = () => (
+    <FlatList
+      data={Array.from({ length: skeletonCount }, (_, i) => i)} // dummy array for keys
+      keyExtractor={(item) => `skeleton-${item}`}
+      renderItem={() => <SkeletonPostCard />}
+      ListHeaderComponent={<ListHeader />}
+      contentContainerStyle={styles.listContent}
+      ItemSeparatorComponent={() => <View style={styles.separator} />}
+      scrollEnabled={false} // not scrollable while loading
+      showsVerticalScrollIndicator={false}
+    />
+  );
 
   // ── Main render ─────────────────────────────────────────────────────────────
 
@@ -106,12 +144,9 @@ export default function FeedScreen() {
         </View>
       )}
 
-      {/* ── Loading state (initial) ── */}
+      {/* ── Loading: show skeleton feed instead of spinner ── */}
       {loading && posts.length === 0 ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator color={colors.brand} size="large" />
-          <Text style={styles.loadingText}>Loading feed…</Text>
-        </View>
+        <SkeletonFeed />
       ) : (
         <FlatList
           data={posts}
@@ -228,19 +263,6 @@ const styles = StyleSheet.create({
     height: 12, // card gap per design system
   },
 
-  // ── Loading ───────────────────────────────────────────────────────────────
-  loadingContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.md,
-  },
-  loadingText: {
-    fontFamily: fonts.body,
-    fontSize: 14,
-    color: colors.textSecondary,
-  },
-
   // ── Error banner ──────────────────────────────────────────────────────────
   errorBanner: {
     flexDirection: 'row',
@@ -300,7 +322,7 @@ const styles = StyleSheet.create({
   // ── FAB ───────────────────────────────────────────────────────────────────
   fab: {
     position: 'absolute',
-    bottom: 88, // above bottom nav (64px + 24px gap)
+    bottom: 88,
     right: spacing.lg,
     backgroundColor: colors.brand,
     borderRadius: radii.pill,
