@@ -1,6 +1,12 @@
 // components/PostCard.tsx
 // The core feed card. Shows post content, author, timestamp, tip button, report button.
 // Matches the design system in DESIGN.md exactly.
+//
+// Edge cases handled:
+//  - Future timestamps (negative diff from device clock skew) → shows "just now"
+//  - Empty content string on a non-removed post → shows a placeholder
+//  - Very short wallet address (< 8 chars) → shortAddress guard
+//  - Post with whitespace-only content → treated same as empty
 
 import React, { useState } from 'react';
 import {
@@ -22,12 +28,15 @@ import { colors, fonts, radii, spacing, shadows } from '../constants/tokens';
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function shortAddress(address: string): string {
-  if (address.length < 10) return address;
+  // Guard: address must be long enough to slice meaningfully
+  if (address.length < 8) return address;
   return `${address.slice(0, 4)}…${address.slice(-4)}`;
 }
 
 function timeAgo(unixSeconds: number): string {
-  const diff = Math.floor(Date.now() / 1000) - unixSeconds;
+  // Guard: clamp to 0 so future timestamps (device clock skew) show "just now"
+  const diff = Math.max(0, Math.floor(Date.now() / 1000) - unixSeconds);
+
   if (diff < 60)     return 'just now';
   if (diff < 3600)   return `${Math.floor(diff / 60)}m ago`;
   if (diff < 86400)  return `${Math.floor(diff / 3600)}h ago`;
@@ -50,6 +59,11 @@ function avatarInitials(address: string): string {
   return address.slice(0, 2).toUpperCase();
 }
 
+// Returns true if the content string has visible characters
+function hasVisibleContent(text: string): boolean {
+  return text.trim().length > 0;
+}
+
 const APP_IDENTITY = {
   name: 'ChainFeed',
   uri: 'https://chainfeed.app',
@@ -70,6 +84,18 @@ export default function PostCard({ post, currentWallet, onRefresh }: PostCardPro
 
   const navigateToProfile = () => {
     router.push(`/profile/${post.author}`);
+  };
+
+  // Decide what to render in the content area
+  const renderContent = () => {
+    if (post.isRemoved) {
+      return <Text style={styles.removedText}>Removed by community</Text>;
+    }
+    if (!hasVisibleContent(post.content)) {
+      // Edge case: post exists onchain but content is empty or whitespace
+      return <Text style={styles.emptyContentText}>[No content]</Text>;
+    }
+    return <Text style={styles.content}>{post.content}</Text>;
   };
 
   return (
@@ -105,11 +131,7 @@ export default function PostCard({ post, currentWallet, onRefresh }: PostCardPro
       </View>
 
       {/* ── Post content ────────────────────────────────────────────────── */}
-      {post.isRemoved ? (
-        <Text style={styles.removedText}>Removed by community</Text>
-      ) : (
-        <Text style={styles.content}>{post.content}</Text>
-      )}
+      {renderContent()}
 
       {/* ── Divider ─────────────────────────────────────────────────────── */}
       <View style={styles.divider} />
@@ -199,7 +221,6 @@ function ReportIconButton({ postPDA, authorAddress, spamCount, onReportSuccess }
       const reporterKey = new PublicKey(walletAddress);
       const postPDAKey  = new PublicKey(postPDA);
 
-      // Build just the instruction — no network call yet
       const instruction = buildReportSpamInstruction(reporterKey, postPDAKey);
 
       await transact(async (wallet) => {
@@ -207,9 +228,7 @@ function ReportIconButton({ postPDA, authorAddress, spamCount, onReportSuccess }
 
         const conn = getConnection();
 
-        // ← Fresh blockhash fetched HERE, right before signing.
-        //   This is inside transact() so the wallet is already open.
-        //   Avoids "Blockhash not found" caused by the MWA round-trip delay.
+        // Blockhash fetched INSIDE transact() to avoid expiry during MWA round-trip
         const { blockhash, lastValidBlockHeight } =
           await conn.getLatestBlockhash('confirmed');
 
@@ -333,6 +352,14 @@ const styles = StyleSheet.create({
   removedText: {
     fontFamily: fonts.body,
     fontSize: 12,
+    color: colors.textTertiary,
+    fontStyle: 'italic',
+    marginBottom: spacing.md,
+  },
+  // Edge case: post exists onchain but content is empty or whitespace-only
+  emptyContentText: {
+    fontFamily: fonts.body,
+    fontSize: 13,
     color: colors.textTertiary,
     fontStyle: 'italic',
     marginBottom: spacing.md,

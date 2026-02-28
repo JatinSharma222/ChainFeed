@@ -1,31 +1,33 @@
 // hooks/usePost.ts
 // Handles creating a post: builds the transaction, signs it via MWA, sends it.
 
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import { PublicKey } from '@solana/web3.js';
 import { transact } from '@solana-mobile/mobile-wallet-adapter-protocol-web3js';
 import { buildStakeAndPostTx, getConnection } from '../lib/anchor';
 import { useAppStore } from '../store/useAppStore';
 
-// App identity shown in the wallet popup
 const APP_IDENTITY = {
   name: 'ChainFeed',
   uri: 'https://chainfeed.app',
-  icon: '/favicon.png', // relative to uri
+  icon: '/favicon.png',
 };
 
 interface UsePostReturn {
-  createPost: (content: string) => Promise<string | null>; // returns tx signature or null
+  createPost: (content: string) => Promise<string | null>;
   loading: boolean;
   error: string | null;
+  clearError: () => void; // ← added so create.tsx can reset on edit
 }
 
 export function usePost(): UsePostReturn {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Get wallet address from global store
   const walletAddress = useAppStore((s) => s.walletAddress);
+
+  // Lets the screen clear the error when the user starts editing again
+  const clearError = useCallback(() => setError(null), []);
 
   const createPost = async (content: string): Promise<string | null> => {
     if (!walletAddress) {
@@ -48,35 +50,23 @@ export function usePost(): UsePostReturn {
 
     try {
       const authorPubkey = new PublicKey(walletAddress);
-      // Use current time in seconds as the unique timestamp for PDA seeds
       const timestamp = Math.floor(Date.now() / 1000);
 
-      // Build the unsigned transaction
       const tx = await buildStakeAndPostTx(authorPubkey, content.trim(), timestamp);
 
       let signature = '';
 
-      // Sign and send via Mobile Wallet Adapter
       await transact(async (wallet) => {
-        // Authorize (or re-use existing session)
-        await wallet.authorize({
-          identity: APP_IDENTITY,
-          // No chain param — let wallet default to its current network
-        });
+        await wallet.authorize({ identity: APP_IDENTITY });
 
-        // Sign the transaction — wallet returns signed tx bytes
-        const [signedTx] = await wallet.signTransactions({
-          transactions: [tx],
-        });
+        const [signedTx] = await wallet.signTransactions({ transactions: [tx] });
 
-        // Broadcast to the network
         const connection = getConnection();
         signature = await connection.sendRawTransaction(
           signedTx.serialize(),
           { skipPreflight: false, preflightCommitment: 'confirmed' }
         );
 
-        // Wait for confirmation
         const latestBlockhash = await connection.getLatestBlockhash('confirmed');
         await connection.confirmTransaction({
           signature,
@@ -98,5 +88,5 @@ export function usePost(): UsePostReturn {
     }
   };
 
-  return { createPost, loading, error };
+  return { createPost, loading, error, clearError };
 }

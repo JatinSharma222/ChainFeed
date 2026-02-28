@@ -1,5 +1,11 @@
 // app/index.tsx
 // Main feed screen. Fetches real posts from chain, supports Recent/Trending sort.
+//
+// Edge cases handled:
+//  - Hard error (initial load failed, no posts) → centered error screen with retry
+//  - Soft error (refresh failed, stale posts exist) → dismissible top banner
+//  - Empty feed → friendly message with CTA
+//  - Loading → skeleton cards
 
 import React from 'react';
 import {
@@ -22,21 +28,15 @@ import { WalletButton } from '../components/WalletButton';
 import { PostAccount } from '../lib/anchor';
 import { colors, fonts, spacing, radii, shadows } from '../constants/tokens';
 
-// ─── How many skeleton cards to show ─────────────────────────────────────────
-// Each card is ~145px tall (content + padding + separator).
-// We calculate enough to fill the visible screen so nothing looks empty.
-
-const CARD_APPROX_HEIGHT = 145; // px — close enough for any Android screen
-const SORT_TABS_HEIGHT    = 44;
-const HEADER_HEIGHT       = 56;
-const BOTTOM_NAV_HEIGHT   = 64;
+const CARD_APPROX_HEIGHT = 145;
+const SORT_TABS_HEIGHT   = 44;
+const HEADER_HEIGHT      = 56;
+const BOTTOM_NAV_HEIGHT  = 64;
 
 function getSkeletonCount(screenHeight: number): number {
   const usable = screenHeight - HEADER_HEIGHT - SORT_TABS_HEIGHT - BOTTOM_NAV_HEIGHT;
-  return Math.ceil(usable / CARD_APPROX_HEIGHT) + 1; // +1 so it always overflows slightly
+  return Math.ceil(usable / CARD_APPROX_HEIGHT) + 1;
 }
-
-// ─── Screen ───────────────────────────────────────────────────────────────────
 
 export default function FeedScreen() {
   const router = useRouter();
@@ -48,13 +48,15 @@ export default function FeedScreen() {
     loading,
     refreshing,
     error,
+    refreshError,  // soft error — posts exist but refresh just failed
     sortMode,
     setSortMode,
     refresh,
+    clearError,
   } = useFeed();
 
-  // How many skeleton cards to render while loading
   const skeletonCount = getSkeletonCount(screenHeight);
+  const hasPosts = posts.length > 0;
 
   // ── Render helpers ──────────────────────────────────────────────────────────
 
@@ -68,16 +70,8 @@ export default function FeedScreen() {
 
   const ListHeader = () => (
     <View style={styles.sortTabsContainer}>
-      <SortTab
-        label="Recent"
-        active={sortMode === 'recent'}
-        onPress={() => setSortMode('recent')}
-      />
-      <SortTab
-        label="Trending"
-        active={sortMode === 'trending'}
-        onPress={() => setSortMode('trending')}
-      />
+      <SortTab label="Recent"   active={sortMode === 'recent'}   onPress={() => setSortMode('recent')} />
+      <SortTab label="Trending" active={sortMode === 'trending'} onPress={() => setSortMode('trending')} />
     </View>
   );
 
@@ -105,21 +99,30 @@ export default function FeedScreen() {
     );
   };
 
-  // ── Skeleton feed (shown while loading initial data) ────────────────────────
-  // Renders the sort tabs header + screen-filling skeleton cards in a FlatList
-  // so the layout is identical to the real feed — no jarring layout shift.
-
   const SkeletonFeed = () => (
     <FlatList
-      data={Array.from({ length: skeletonCount }, (_, i) => i)} // dummy array for keys
+      data={Array.from({ length: skeletonCount }, (_, i) => i)}
       keyExtractor={(item) => `skeleton-${item}`}
       renderItem={() => <SkeletonPostCard />}
       ListHeaderComponent={<ListHeader />}
       contentContainerStyle={styles.listContent}
       ItemSeparatorComponent={() => <View style={styles.separator} />}
-      scrollEnabled={false} // not scrollable while loading
+      scrollEnabled={false}
       showsVerticalScrollIndicator={false}
     />
+  );
+
+  // ── Hard error state (initial load failed, no posts to show) ────────────────
+  // Shows a centered screen instead of a feed so the user knows nothing loaded.
+  const HardErrorScreen = () => (
+    <View style={styles.hardErrorContainer}>
+      <Text style={styles.hardErrorIcon}>⚠</Text>
+      <Text style={styles.hardErrorTitle}>Couldn't load feed</Text>
+      <Text style={styles.hardErrorMessage}>{error}</Text>
+      <TouchableOpacity style={styles.hardErrorButton} onPress={refresh} activeOpacity={0.8}>
+        <Text style={styles.hardErrorButtonText}>Try Again</Text>
+      </TouchableOpacity>
+    </View>
   );
 
   // ── Main render ─────────────────────────────────────────────────────────────
@@ -134,20 +137,27 @@ export default function FeedScreen() {
         <WalletButton />
       </View>
 
-      {/* ── Error banner ── */}
-      {error && (
-        <View style={styles.errorBanner}>
-          <Text style={styles.errorText}>⚠ {error}</Text>
-          <TouchableOpacity onPress={() => refresh()}>
-            <Text style={styles.errorRetry}>Retry</Text>
+      {/* ── Soft error banner: refresh failed but stale posts are still visible ── */}
+      {/* Only shown when we have posts already loaded — doesn't block the feed.  */}
+      {refreshError && hasPosts && (
+        <View style={styles.softErrorBanner}>
+          <Text style={styles.softErrorText}>⚠ Refresh failed — showing last known posts</Text>
+          <TouchableOpacity onPress={clearError}>
+            <Text style={styles.softErrorDismiss}>✕</Text>
           </TouchableOpacity>
         </View>
       )}
 
-      {/* ── Loading: show skeleton feed instead of spinner ── */}
-      {loading && posts.length === 0 ? (
+      {/* ── Hard error: initial load failed, nothing to show ── */}
+      {error && !hasPosts && !loading ? (
+        <HardErrorScreen />
+
+      ) : loading && !hasPosts ? (
+        // ── Loading skeletons (initial load only) ──
         <SkeletonFeed />
+
       ) : (
+        // ── Real feed ──
         <FlatList
           data={posts}
           renderItem={renderPost}
@@ -168,7 +178,7 @@ export default function FeedScreen() {
         />
       )}
 
-      {/* ── FAB: Post button (only when wallet connected) ── */}
+      {/* ── FAB (only when wallet connected) ── */}
       {walletAddress && (
         <TouchableOpacity
           style={styles.fab}
@@ -209,7 +219,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bgBase,
   },
 
-  // ── Header ────────────────────────────────────────────────────────────────
+  // ── Header ──
   header: {
     height: 56,
     flexDirection: 'row',
@@ -226,7 +236,7 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
   },
 
-  // ── Sort tabs ─────────────────────────────────────────────────────────────
+  // ── Sort tabs ──
   sortTabsContainer: {
     flexDirection: 'row',
     paddingHorizontal: spacing.lg,
@@ -254,36 +264,82 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
 
-  // ── Feed list ─────────────────────────────────────────────────────────────
+  // ── Feed list ──
   listContent: {
     paddingHorizontal: spacing.lg,
-    paddingBottom: 100, // room for FAB
+    paddingBottom: 100,
   },
   separator: {
-    height: 12, // card gap per design system
+    height: 12,
   },
 
-  // ── Error banner ──────────────────────────────────────────────────────────
-  errorBanner: {
+  // ── Soft error banner (refresh failed, stale posts visible) ──
+  // Sits below the header, dismissible with ✕, doesn't block scrolling
+  softErrorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     backgroundColor: colors.dangerBg,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(184, 75, 67, 0.12)',
   },
-  errorText: {
+  softErrorText: {
     fontFamily: fonts.body,
     fontSize: 13,
     color: colors.danger,
+    flex: 1,
   },
-  errorRetry: {
+  softErrorDismiss: {
     fontFamily: fonts.bodyMedium,
-    fontSize: 13,
-    color: colors.brand,
+    fontSize: 14,
+    color: colors.danger,
+    paddingLeft: spacing.md,
   },
 
-  // ── Empty state ───────────────────────────────────────────────────────────
+  // ── Hard error screen (initial load failed, nothing to show) ──
+  // Centered layout so the user clearly understands the feed didn't load
+  hardErrorContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.lg,
+    gap: spacing.sm,
+  },
+  hardErrorIcon: {
+    fontSize: 32,
+    color: colors.warning,
+    marginBottom: spacing.md,
+  },
+  hardErrorTitle: {
+    fontFamily: fonts.display,
+    fontSize: 22,
+    color: colors.textPrimary,
+    textAlign: 'center',
+  },
+  hardErrorMessage: {
+    fontFamily: fonts.body,
+    fontSize: 14,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    maxWidth: 280,
+    lineHeight: 22,
+  },
+  hardErrorButton: {
+    marginTop: spacing.lg,
+    backgroundColor: colors.brand,
+    borderRadius: radii.pill,
+    paddingVertical: 12,
+    paddingHorizontal: 32,
+  },
+  hardErrorButtonText: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 14,
+    color: colors.textOnBrand,
+  },
+
+  // ── Empty state ──
   emptyState: {
     alignItems: 'center',
     paddingTop: 64,
@@ -319,7 +375,7 @@ const styles = StyleSheet.create({
     color: colors.textOnBrand,
   },
 
-  // ── FAB ───────────────────────────────────────────────────────────────────
+  // ── FAB ──
   fab: {
     position: 'absolute',
     bottom: 88,
