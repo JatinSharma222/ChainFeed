@@ -28,7 +28,7 @@ import {
   DMMono_500Medium,
 } from '@expo-google-fonts/dm-mono';
 
-// ─── 3. Safe area — must wrap everything to handle Android nav bar insets ─────
+// ─── 3. Safe area ─────────────────────────────────────────────────────────────
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 // ─── 4. Wallet provider ───────────────────────────────────────────────────────
@@ -37,30 +37,26 @@ import { WalletProvider } from '@/providers/WalletProvider';
 // ─── 5. Design tokens ─────────────────────────────────────────────────────────
 import { colors } from '@/constants/tokens';
 
-// Keep splash screen visible while fonts load
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
-  // Load all three font families defined in DESIGN.md
   const [fontsLoaded, fontError] = useFonts({
-    'CormorantGaramond-Regular': CormorantGaramond_400Regular,
+    'CormorantGaramond-Regular':  CormorantGaramond_400Regular,
     'CormorantGaramond-SemiBold': CormorantGaramond_600SemiBold,
-    'DMSans-Light': DMSans_300Light,
-    'DMSans-Regular': DMSans_400Regular,
-    'DMSans-Medium': DMSans_500Medium,
-    'DMSans-SemiBold': DMSans_600SemiBold,
-    'DMMono-Regular': DMMono_400Regular,
-    'DMMono-Medium': DMMono_500Medium,
+    'DMSans-Light':     DMSans_300Light,
+    'DMSans-Regular':   DMSans_400Regular,
+    'DMSans-Medium':    DMSans_500Medium,
+    'DMSans-SemiBold':  DMSans_600SemiBold,
+    'DMMono-Regular':   DMMono_400Regular,
+    'DMMono-Medium':    DMMono_500Medium,
   });
 
   useEffect(() => {
-    // Hide splash once fonts are ready (or if there's an error — don't block forever)
     if (fontsLoaded || fontError) {
       SplashScreen.hideAsync();
     }
   }, [fontsLoaded, fontError]);
 
-  // Show a warm loading indicator while fonts load
   if (!fontsLoaded && !fontError) {
     return (
       <SafeAreaProvider>
@@ -72,22 +68,44 @@ export default function RootLayout() {
   }
 
   return (
-    // SafeAreaProvider must be the outermost wrapper — handles system insets on all screens
     <SafeAreaProvider>
-      {/* WalletProvider wraps everything so any screen can call useWallet() */}
       <WalletProvider>
         <Stack
           screenOptions={{
-            // Hide the default Expo header — we build our own per-screen
             headerShown: false,
-            // Warm background so there's no white flash between screens
             contentStyle: { backgroundColor: colors.bgBase },
-            // Page transition: fade + slight slide up (matches DESIGN.md §08)
             animation: 'fade',
           }}
         >
+          {/* ── Onboarding ── */}
+          {/* Landing — shown to users who haven't connected a wallet */}
+          <Stack.Screen
+            name="landing"
+            options={{
+              animation: 'fade',
+              // No gesture back from landing — it's the entry point
+              gestureEnabled: false,
+            }}
+          />
+
+          {/* Connect — wallet selection screen, slides from landing */}
+          <Stack.Screen
+            name="connect"
+            options={{
+              animation: 'slide_from_right',
+            }}
+          />
+
+          {/* ── Main app ── */}
           {/* Feed screen (home) */}
-          <Stack.Screen name="index" />
+          <Stack.Screen
+            name="index"
+            options={{
+              animation: 'fade',
+              // Prevent going back to landing once connected
+              gestureEnabled: false,
+            }}
+          />
 
           {/* Create post — slides up as a modal */}
           <Stack.Screen
@@ -111,6 +129,6 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.bgBase, // warm off-white, never pure white
+    backgroundColor: colors.bgBase,
   },
 });

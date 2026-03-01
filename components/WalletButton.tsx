@@ -8,20 +8,56 @@ import {
   TouchableOpacity,
   Text,
   View,
+  Image,
   StyleSheet,
   ActivityIndicator,
-  Alert,
   Modal,
   Pressable,
+  Animated,
+  Easing,
 } from 'react-native';
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useWallet } from '@/hooks/useWallet';
 import { colors, fonts, spacing, radii } from '@/constants/tokens';
 
 export function WalletButton() {
   const { walletAddress, isWalletConnected, connect, disconnect } = useWallet();
-  const [isLoading, setIsLoading]   = useState(false);
-  const [sheetVisible, setSheetVisible] = useState(false);
+  const [isLoading, setIsLoading]         = useState(false);
+  const [sheetVisible, setSheetVisible]   = useState(false);
+  const [disconnectVisible, setDisconnectVisible] = useState(false);
+
+  // Slide-in animation for disconnect sheet
+  const slideAnimRef = useRef(new Animated.Value(0));
+  const slideAnim = slideAnimRef.current;
+
+  const openDisconnect = () => {
+    setDisconnectVisible(true);
+    Animated.timing(slideAnim, {
+      toValue: 1,
+      duration: 300,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  };
+
+  // closeDisconnect animates the sheet away, then calls optional callback
+  const closeDisconnect = (onDone?: () => void) => {
+    Animated.timing(slideAnim, {
+      toValue: 0,
+      duration: 220,
+      easing: Easing.in(Easing.cubic),
+      useNativeDriver: true,
+    }).start(() => {
+      setDisconnectVisible(false);
+      if (onDone) onDone(); // called AFTER sheet is fully gone
+    });
+  };
+
+  const handleDisconnectConfirm = () => {
+    // Disconnect fires inside the animation callback — no setTimeout,
+    // no risk of setState on unmounted component.
+    closeDisconnect(() => disconnect());
+  };
 
   // ─── Handlers ──────────────────────────────────────────────────────────────
 
@@ -39,14 +75,7 @@ export function WalletButton() {
   };
 
   const handleConnectedPress = () => {
-    Alert.alert(
-      'Disconnect Wallet',
-      `${shortenAddress(walletAddress!)}`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Disconnect', style: 'destructive', onPress: disconnect },
-      ]
-    );
+    openDisconnect();
   };
 
   // ─── Helpers ───────────────────────────────────────────────────────────────
@@ -54,35 +83,34 @@ export function WalletButton() {
   const shortenAddress = (address: string) =>
     `${address.slice(0, 4)}...${address.slice(-4)}`;
 
-  // ─── Loading state ─────────────────────────────────────────────────────────
+  // ─── Single return — all states share both Modals in the tree ─────────────
+  // IMPORTANT: Modals must always be rendered or they never open when
+  // the connected early-return fires before reaching them.
 
-  if (isLoading) {
+  const renderButton = () => {
+    // Loading
+    if (isLoading) {
+      return (
+        <View style={styles.disconnected}>
+          <ActivityIndicator size="small" color={colors.textOnBrand} />
+        </View>
+      );
+    }
+    // Connected — tap opens disconnect sheet
+    if (isWalletConnected && walletAddress) {
+      return (
+        <TouchableOpacity
+          style={styles.connected}
+          onPress={handleConnectedPress}
+          activeOpacity={0.7}
+        >
+          <View style={styles.greenDot} />
+          <Text style={styles.addressText}>{shortenAddress(walletAddress)}</Text>
+        </TouchableOpacity>
+      );
+    }
+    // Disconnected — tap opens connect sheet
     return (
-      <View style={styles.disconnected}>
-        <ActivityIndicator size="small" color={colors.textOnBrand} />
-      </View>
-    );
-  }
-
-  // ─── Connected state ───────────────────────────────────────────────────────
-
-  if (isWalletConnected && walletAddress) {
-    return (
-      <TouchableOpacity
-        style={styles.connected}
-        onPress={handleConnectedPress}
-        activeOpacity={0.7}
-      >
-        <View style={styles.greenDot} />
-        <Text style={styles.addressText}>{shortenAddress(walletAddress)}</Text>
-      </TouchableOpacity>
-    );
-  }
-
-  // ─── Disconnected state ────────────────────────────────────────────────────
-
-  return (
-    <>
       <TouchableOpacity
         style={styles.disconnected}
         onPress={handleConnectPress}
@@ -90,6 +118,13 @@ export function WalletButton() {
       >
         <Text style={styles.connectText}>Connect Wallet</Text>
       </TouchableOpacity>
+    );
+  };
+
+  return (
+    <>
+      {/* The button itself — switches between all 3 states */}
+      {renderButton()}
 
       {/* ── Pre-connection bottom sheet ────────────────────────────────── */}
       <Modal
@@ -158,6 +193,103 @@ export function WalletButton() {
             </TouchableOpacity>
 
           </Pressable>
+        </Pressable>
+      </Modal>
+      {/* ── Disconnect bottom sheet ─────────────────────────────────── */}
+      <Modal
+        visible={disconnectVisible}
+        transparent
+        animationType="none"
+        onRequestClose={() => closeDisconnect()}
+        statusBarTranslucent
+      >
+        <Pressable style={styles.scrim} onPress={() => closeDisconnect()}>
+          <Animated.View
+            style={[
+              styles.disconnectSheet,
+              {
+                transform: [{
+                  translateY: slideAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [400, 0],
+                  }),
+                }],
+                opacity: slideAnim.interpolate({
+                  inputRange: [0, 0.4, 1],
+                  outputRange: [0, 1, 1],
+                }),
+              },
+            ]}
+          >
+            <Pressable onPress={() => {}}>
+
+              {/* Drag handle */}
+              <View style={styles.disconnectHandle} />
+
+              {/* Wallet avatar + address block */}
+              <View style={styles.disconnectIdentity}>
+                {/* Avatar circle — first 2 chars of address */}
+                <View style={styles.disconnectAvatar}>
+                  <View style={styles.disconnectAvatarInner}>
+                    <Text style={styles.disconnectAvatarText}>
+                      {walletAddress ? walletAddress.slice(0, 2).toUpperCase() : 'CF'}
+                    </Text>
+                  </View>
+                  {/* Green connected dot */}
+                  <View style={styles.disconnectDot} />
+                </View>
+
+                <View style={styles.disconnectAddressBlock}>
+                  <Text style={styles.disconnectLabel}>Connected wallet</Text>
+                  <Text style={styles.disconnectAddress}>
+                    {walletAddress ? shortenAddress(walletAddress) : ''}
+                  </Text>
+                  <View style={styles.disconnectNetwork}>
+                    <View style={styles.disconnectNetworkDot} />
+                    <Text style={styles.disconnectNetworkText}>Solana Devnet</Text>
+                  </View>
+                </View>
+              </View>
+
+              {/* Divider */}
+              <View style={styles.disconnectDivider} />
+
+              {/* Info row */}
+              <View style={styles.disconnectInfoRow}>
+                <View style={styles.disconnectInfoItem}>
+                  <Text style={styles.disconnectInfoIcon}>◈</Text>
+                  <Text style={styles.disconnectInfoLabel}>Your posts stay onchain</Text>
+                </View>
+                <View style={styles.disconnectInfoItem}>
+                  <Text style={styles.disconnectInfoIcon}>⚡</Text>
+                  <Text style={styles.disconnectInfoLabel}>Stakes are permanent</Text>
+                </View>
+              </View>
+
+              {/* Divider */}
+              <View style={styles.disconnectDivider} />
+
+              {/* Disconnect button */}
+              <TouchableOpacity
+                style={styles.disconnectBtn}
+                onPress={handleDisconnectConfirm}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.disconnectBtnIcon}>⏻</Text>
+                <Text style={styles.disconnectBtnText}>Disconnect Wallet</Text>
+              </TouchableOpacity>
+
+              {/* Cancel */}
+              <TouchableOpacity
+                style={styles.disconnectCancelBtn}
+                onPress={() => closeDisconnect()}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.disconnectCancelText}>Keep Connected</Text>
+              </TouchableOpacity>
+
+            </Pressable>
+          </Animated.View>
         </Pressable>
       </Modal>
     </>
@@ -351,6 +483,210 @@ const styles = StyleSheet.create({
   },
   cancelBtnText: {
     fontFamily: fonts.body,
+    fontSize: 14,
+    color: colors.textSecondary,
+  },
+
+  // ── Disconnect sheet ────────────────────────────────────────────────────────
+
+  disconnectSheet: {
+    backgroundColor: colors.bgElevated,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.xl3,
+    paddingTop: spacing.md,
+    // Warm elevated shadow
+    shadowColor: '#2A1F17',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.12,
+    shadowRadius: 20,
+    elevation: 24,
+    borderTopWidth: 1,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: 'rgba(42, 31, 23, 0.06)',
+  },
+
+  disconnectHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(42, 31, 23, 0.15)',
+    alignSelf: 'center',
+    marginBottom: spacing.xl,
+  },
+
+  // Identity block — avatar + address
+  disconnectIdentity: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.lg,
+    paddingHorizontal: spacing.sm,
+    marginBottom: spacing.xl,
+  },
+
+  disconnectAvatar: {
+    position: 'relative',
+    width: 56,
+    height: 56,
+  },
+
+  disconnectAvatarInner: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: colors.brandMuted,
+    borderWidth: 2,
+    borderColor: colors.brandLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    // 3D raised shadow on avatar
+    shadowColor: colors.brand,
+    shadowOffset: { width: -2, height: 4 },
+    shadowOpacity: 0.30,
+    shadowRadius: 10,
+    elevation: 8,
+  },
+
+  disconnectAvatarText: {
+    fontFamily: fonts.monoMedium,
+    fontSize: 18,
+    color: colors.brand,
+    letterSpacing: 1,
+  },
+
+  // Green connected status dot on avatar
+  disconnectDot: {
+    position: 'absolute',
+    bottom: 2,
+    right: 2,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: colors.success,
+    borderWidth: 2,
+    borderColor: colors.bgElevated,
+  },
+
+  disconnectAddressBlock: {
+    flex: 1,
+    gap: 4,
+  },
+
+  disconnectLabel: {
+    fontFamily: fonts.body,
+    fontSize: 11,
+    color: colors.textTertiary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+  },
+
+  disconnectAddress: {
+    fontFamily: fonts.mono,
+    fontSize: 18,
+    color: colors.textPrimary,
+    letterSpacing: 0.5,
+  },
+
+  disconnectNetwork: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 2,
+  },
+
+  disconnectNetworkDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.success,
+    opacity: 0.8,
+  },
+
+  disconnectNetworkText: {
+    fontFamily: fonts.body,
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+
+  disconnectDivider: {
+    height: 1,
+    backgroundColor: 'rgba(42, 31, 23, 0.07)',
+    marginVertical: spacing.md,
+    marginHorizontal: spacing.sm,
+  },
+
+  // Info rows
+  disconnectInfoRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+
+  disconnectInfoItem: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.bgSurface,
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: spacing.sm,
+    borderWidth: 1,
+    borderColor: 'rgba(42, 31, 23, 0.05)',
+  },
+
+  disconnectInfoIcon: {
+    fontSize: 13,
+    color: colors.brand,
+  },
+
+  disconnectInfoLabel: {
+    fontFamily: fonts.body,
+    fontSize: 11,
+    color: colors.textSecondary,
+    flex: 1,
+    lineHeight: 15,
+  },
+
+  // Disconnect button — muted danger styling
+  disconnectBtn: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.dangerBg,
+    borderRadius: radii.pill,
+    paddingVertical: 15,
+    marginTop: spacing.lg,
+    marginBottom: spacing.sm,
+    borderWidth: 1,
+    borderColor: 'rgba(184, 75, 67, 0.18)',
+  },
+
+  disconnectBtnIcon: {
+    fontSize: 16,
+    color: colors.danger,
+  },
+
+  disconnectBtnText: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 15,
+    color: colors.danger,
+  },
+
+  // Keep connected — ghost link
+  disconnectCancelBtn: {
+    width: '100%',
+    paddingVertical: spacing.sm,
+    alignItems: 'center',
+  },
+
+  disconnectCancelText: {
+    fontFamily: fonts.bodyMedium,
     fontSize: 14,
     color: colors.textSecondary,
   },

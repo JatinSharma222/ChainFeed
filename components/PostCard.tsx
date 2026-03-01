@@ -2,6 +2,10 @@
 // The core feed card. Shows post content, author, timestamp, tip button, report button.
 // Matches the design system in DESIGN.md exactly.
 //
+// Props:
+//   compact  — true when rendered inside masonry columns (~175px wide).
+//              Reduces padding, font sizes, and collapses the action row vertically.
+//
 // Edge cases handled:
 //  - Future timestamps (negative diff from device clock skew) → shows "just now"
 //  - Empty content string on a non-removed post → shows a placeholder
@@ -28,22 +32,18 @@ import { colors, fonts, radii, spacing, shadows } from '../constants/tokens';
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function shortAddress(address: string): string {
-  // Guard: address must be long enough to slice meaningfully
   if (address.length < 8) return address;
   return `${address.slice(0, 4)}…${address.slice(-4)}`;
 }
 
 function timeAgo(unixSeconds: number): string {
-  // Guard: clamp to 0 so future timestamps (device clock skew) show "just now"
   const diff = Math.max(0, Math.floor(Date.now() / 1000) - unixSeconds);
-
-  if (diff < 60)     return 'just now';
-  if (diff < 3600)   return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400)  return `${Math.floor(diff / 3600)}h ago`;
-  if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
+  if (diff < 60)     return 'now';
+  if (diff < 3600)   return `${Math.floor(diff / 60)}m`;
+  if (diff < 86400)  return `${Math.floor(diff / 3600)}h`;
+  if (diff < 604800) return `${Math.floor(diff / 86400)}d`;
   return new Date(unixSeconds * 1000).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
+    month: 'short', day: 'numeric',
   });
 }
 
@@ -59,7 +59,6 @@ function avatarInitials(address: string): string {
   return address.slice(0, 2).toUpperCase();
 }
 
-// Returns true if the content string has visible characters
 function hasVisibleContent(text: string): boolean {
   return text.trim().length > 0;
 }
@@ -74,30 +73,134 @@ const APP_IDENTITY = {
 
 interface PostCardProps {
   post: PostAccount;
-  currentWallet?: string | null; // to show brand ring on own posts
-  onRefresh?: () => void;        // called after tip/report to refresh feed
+  currentWallet?: string | null;
+  onRefresh?: () => void;
+  /** Pass true when inside masonry columns — tightens layout to fit ~175px width */
+  compact?: boolean;
 }
 
-export default function PostCard({ post, currentWallet, onRefresh }: PostCardProps) {
-  const router = useRouter();
-  const isOwnPost = currentWallet === post.author;
+export default function PostCard({
+  post,
+  currentWallet,
+  onRefresh,
+  compact = false,
+}: PostCardProps) {
+  const router     = useRouter();
+  const isOwnPost  = currentWallet === post.author;
 
-  const navigateToProfile = () => {
-    router.push(`/profile/${post.author}`);
-  };
+  const navigateToProfile = () => router.push(`/profile/${post.author}`);
 
-  // Decide what to render in the content area
   const renderContent = () => {
     if (post.isRemoved) {
-      return <Text style={styles.removedText}>Removed by community</Text>;
+      return (
+        <Text style={compact ? cStyles.removedText : styles.removedText}>
+          Removed by community
+        </Text>
+      );
     }
     if (!hasVisibleContent(post.content)) {
-      // Edge case: post exists onchain but content is empty or whitespace
-      return <Text style={styles.emptyContentText}>[No content]</Text>;
+      return (
+        <Text style={compact ? cStyles.emptyText : styles.emptyContentText}>
+          [No content]
+        </Text>
+      );
     }
-    return <Text style={styles.content}>{post.content}</Text>;
+    return (
+      <Text style={compact ? cStyles.content : styles.content}>
+        {post.content}
+      </Text>
+    );
   };
 
+  // ── Compact layout (masonry columns) ───────────────────────────────────────
+  if (compact) {
+    return (
+      <TouchableOpacity
+        style={[
+          cStyles.card,
+          post.isRemoved && cStyles.cardRemoved,
+          isOwnPost && cStyles.cardOwn,
+        ]}
+        activeOpacity={0.95}
+        onPress={() => {}}
+      >
+        {/* Author row — avatar + address on one line, timestamp below */}
+        <View style={cStyles.authorRow}>
+          <TouchableOpacity onPress={navigateToProfile}>
+            <View style={[cStyles.avatar, isOwnPost && cStyles.avatarOwn]}>
+              <Text style={cStyles.avatarText}>{avatarInitials(post.author)}</Text>
+            </View>
+          </TouchableOpacity>
+          <View style={cStyles.authorMeta}>
+            <Text style={cStyles.address} numberOfLines={1}>
+              {shortAddress(post.author)}
+            </Text>
+            <View style={cStyles.timestampRow}>
+              <Text style={cStyles.timestamp}>{timeAgo(post.timestamp)}</Text>
+              {/* Spam badge inline with timestamp to avoid layout shift */}
+              {post.spamCount > 0 && !post.isRemoved && (
+                <Text style={cStyles.spamInline}> · {post.spamCount}/3 ⚑</Text>
+              )}
+            </View>
+          </View>
+        </View>
+
+        {/* Content */}
+        {renderContent()}
+
+        {/* Divider */}
+        <View style={cStyles.divider} />
+
+        {/* Action row — vertical stack in compact mode to avoid overflow */}
+        <View style={cStyles.actionRow}>
+          {/* SOL amount — tips if received, otherwise stake */}
+          {post.tipsReceived > 0 ? (
+            <View style={cStyles.solRow}>
+              <Text style={cStyles.solGlyph}>◈</Text>
+              <Text style={cStyles.solAmountTipped}>
+                {formatSOL(post.tipsReceived)} SOL
+              </Text>
+            </View>
+          ) : (
+            <View style={cStyles.solRow}>
+              <Text style={cStyles.solGlyph}>◈</Text>
+              <Text style={cStyles.solAmount}>staked</Text>
+            </View>
+          )}
+
+          {/* Buttons row */}
+          {!isOwnPost && !post.isRemoved && (
+            <View style={cStyles.btnRow}>
+              <TipButton
+                postPDA={post.publicKey}
+                authorAddress={post.author}
+                tipsReceived={post.tipsReceived}
+                onTipSuccess={onRefresh}
+              />
+              <ReportIconButton
+                postPDA={post.publicKey}
+                authorAddress={post.author}
+                spamCount={post.spamCount}
+                onReportSuccess={onRefresh}
+              />
+            </View>
+          )}
+
+          {/* Own post — show tips earned */}
+          {isOwnPost && post.tipsReceived > 0 && (
+            <View style={cStyles.solRow}>
+              <Text style={cStyles.solGlyph}>◈</Text>
+              <Text style={cStyles.solAmountTipped}>
+                {formatSOL(post.tipsReceived)} earned
+              </Text>
+            </View>
+          )}
+        </View>
+      </TouchableOpacity>
+    );
+  }
+
+  // ── Full layout (single-column list, profile screen, etc.) ─────────────────
   return (
     <TouchableOpacity
       style={[
@@ -108,7 +211,6 @@ export default function PostCard({ post, currentWallet, onRefresh }: PostCardPro
       activeOpacity={0.97}
       onPress={() => {}}
     >
-      {/* ── Author row ──────────────────────────────────────────────────── */}
       <View style={styles.authorRow}>
         <TouchableOpacity onPress={navigateToProfile}>
           <View style={[styles.avatar, isOwnPost && styles.avatarOwn]}>
@@ -130,13 +232,10 @@ export default function PostCard({ post, currentWallet, onRefresh }: PostCardPro
         )}
       </View>
 
-      {/* ── Post content ────────────────────────────────────────────────── */}
       {renderContent()}
 
-      {/* ── Divider ─────────────────────────────────────────────────────── */}
       <View style={styles.divider} />
 
-      {/* ── Action row ──────────────────────────────────────────────────── */}
       <View style={styles.actionRow}>
         <View style={styles.stakeRow}>
           <Text style={styles.solDiamond}>◈</Text>
@@ -187,7 +286,12 @@ interface ReportIconProps {
   onReportSuccess?: () => void;
 }
 
-function ReportIconButton({ postPDA, authorAddress, spamCount, onReportSuccess }: ReportIconProps) {
+function ReportIconButton({
+  postPDA,
+  authorAddress,
+  spamCount,
+  onReportSuccess,
+}: ReportIconProps) {
   const [loading, setLoading]   = useState(false);
   const [reported, setReported] = useState(false);
   const walletAddress = useAppStore((s) => s.walletAddress);
@@ -201,7 +305,6 @@ function ReportIconButton({ postPDA, authorAddress, spamCount, onReportSuccess }
       Alert.alert('Already Reported', 'You have already reported this post.');
       return;
     }
-
     Alert.alert(
       'Report as Spam?',
       `At 3 reports, the author's 0.001 SOL stake is slashed.\nCurrent: ${spamCount}/3`,
@@ -214,43 +317,31 @@ function ReportIconButton({ postPDA, authorAddress, spamCount, onReportSuccess }
 
   const submitReport = async () => {
     if (!walletAddress) return;
-    console.log('Reporting — postPDA:', postPDA, '| author:', authorAddress);
     setLoading(true);
-
     try {
       const reporterKey = new PublicKey(walletAddress);
       const postPDAKey  = new PublicKey(postPDA);
-
       const instruction = buildReportSpamInstruction(reporterKey, postPDAKey);
 
       await transact(async (wallet) => {
         await wallet.authorize({ identity: APP_IDENTITY });
-
         const conn = getConnection();
-
-        // Blockhash fetched INSIDE transact() to avoid expiry during MWA round-trip
         const { blockhash, lastValidBlockHeight } =
           await conn.getLatestBlockhash('confirmed');
-
         const tx = new Transaction();
         tx.add(instruction);
         tx.recentBlockhash = blockhash;
         tx.lastValidBlockHeight = lastValidBlockHeight;
         tx.feePayer = reporterKey;
-
         const [signed] = await wallet.signTransactions({ transactions: [tx] });
         const sig = await conn.sendRawTransaction(signed.serialize());
         await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight });
-
-        console.log('Report confirmed:', sig);
       });
 
       setReported(true);
       onReportSuccess?.();
       Alert.alert('Reported', 'Post reported successfully.');
-
     } catch (err) {
-      console.error('Report error:', err);
       Alert.alert('Report Failed', err instanceof Error ? err.message : 'Unknown error');
     } finally {
       setLoading(false);
@@ -273,7 +364,133 @@ function ReportIconButton({ postPDA, authorAddress, spamCount, onReportSuccess }
   );
 }
 
-// ─── Styles ───────────────────────────────────────────────────────────────────
+// ─── Compact styles (~175px column width) ─────────────────────────────────────
+
+const cStyles = StyleSheet.create({
+  card: {
+    backgroundColor: colors.bgSurface,
+    borderRadius: radii.md,
+    padding: 10,             // tighter than full (16px)
+    ...shadows.card,
+    borderWidth: 1,
+    borderColor: 'rgba(42, 31, 23, 0.05)',
+  },
+  cardRemoved: { opacity: 0.4 },
+  cardOwn: {
+    borderLeftWidth: 2,
+    borderLeftColor: colors.brand,
+  },
+
+  // Author row: avatar left, address+time right — strict single line each
+  authorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginBottom: 7,
+  },
+  avatar: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: colors.brandMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  avatarOwn: {
+    borderWidth: 1.5,
+    borderColor: colors.brandRing,
+  },
+  avatarText: {
+    fontFamily: fonts.monoMedium,
+    fontSize: 9,
+    color: colors.brand,
+  },
+  authorMeta: {
+    flex: 1,
+    minWidth: 0,             // allows text truncation inside flex child
+  },
+  address: {
+    fontFamily: fonts.mono,
+    fontSize: 10.5,          // small enough to fit the column without wrapping
+    color: colors.textPrimary,
+    letterSpacing: 0,
+  },
+  timestampRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  timestamp: {
+    fontFamily: fonts.body,
+    fontSize: 10,
+    color: colors.textTertiary,
+  },
+  spamInline: {
+    fontFamily: fonts.body,
+    fontSize: 10,
+    color: colors.danger,
+  },
+
+  // Content
+  content: {
+    fontFamily: fonts.body,
+    fontSize: 13,            // 2px smaller than full (15px)
+    lineHeight: 13 * 1.6,
+    color: colors.textPrimary,
+    marginBottom: 8,
+  },
+  removedText: {
+    fontFamily: fonts.body,
+    fontSize: 11,
+    color: colors.textTertiary,
+    fontStyle: 'italic',
+    marginBottom: 8,
+  },
+  emptyText: {
+    fontFamily: fonts.body,
+    fontSize: 11,
+    color: colors.textTertiary,
+    fontStyle: 'italic',
+    marginBottom: 8,
+  },
+
+  divider: {
+    height: 1,
+    backgroundColor: 'rgba(42, 31, 23, 0.06)',
+    marginBottom: 8,
+  },
+
+  // Action area — vertical stack so nothing overflows horizontally
+  actionRow: {
+    gap: 6,
+  },
+  solRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  solGlyph: {
+    fontSize: 10,
+    color: colors.textTertiary,
+  },
+  solAmount: {
+    fontFamily: fonts.mono,
+    fontSize: 10,
+    color: colors.textTertiary,
+  },
+  solAmountTipped: {
+    fontFamily: fonts.mono,
+    fontSize: 10,
+    color: colors.brand,
+  },
+  btnRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+});
+
+// ─── Full styles (single-column, profile, etc.) ───────────────────────────────
 
 const styles = StyleSheet.create({
   card: {
@@ -284,9 +501,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(42, 31, 23, 0.05)',
   },
-  cardRemoved: {
-    opacity: 0.4,
-  },
+  cardRemoved: { opacity: 0.4 },
   cardOwn: {
     borderLeftWidth: 2,
     borderLeftColor: colors.brand,
@@ -356,7 +571,6 @@ const styles = StyleSheet.create({
     fontStyle: 'italic',
     marginBottom: spacing.md,
   },
-  // Edge case: post exists onchain but content is empty or whitespace-only
   emptyContentText: {
     fontFamily: fonts.body,
     fontSize: 13,
