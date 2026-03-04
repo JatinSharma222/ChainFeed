@@ -64,9 +64,9 @@ function SkeletonProfileHeader() {
           />
         </View>
 
-        {/* Stat chips — 3 stacked value/label pairs */}
+        {/* Stat chips — 2 stacked value/label pairs */}
         <View style={styles.statsRow}>
-          {[0, 1, 2].map((i) => (
+          {[0, 1].map((i) => (
             <View key={i} style={statStyles.chip}>
               <SkeletonBox width={36} height={18} borderRadius={4} />
               <SkeletonBox width={52} height={10} borderRadius={4} style={{ marginTop: 6 }} />
@@ -252,8 +252,7 @@ export default function ProfileScreen() {
 
         <View style={styles.statsRow}>
           <StatChip value={formatCount(posts.length)} label="Posts" />
-          <StatChip value="—" label="Followers" />
-          <StatChip value="—" label="Following" />
+          <StatChip value={`◈ ${lamportsToSol(totalTipsReceived)}`} label="SOL Earned" />
         </View>
       </View>
 

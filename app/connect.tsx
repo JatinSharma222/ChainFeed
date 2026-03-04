@@ -1,8 +1,11 @@
 // app/connect.tsx
 // Connect Wallet screen — shown after user taps "Get Started" on landing.
-// Three wallet options: Solflare (recommended), Phantom, Other.
-// All options call the same useWallet().connect() — MWA handles wallet selection.
-// Design: dark warm background, pulsing ring, wallet list.
+//
+// Wallet behaviour:
+//   Solflare  → calls MWA connect() directly (recommended, usually installed on Seeker)
+//   Phantom   → calls MWA connect(). If Phantom isn't installed, shows Play Store link.
+//   Other     → expands an inline list of other popular wallets with install links
+//               + a "Connect installed wallet" button that triggers MWA for anything else.
 
 import React, { useRef, useEffect, useState } from 'react';
 import {
@@ -15,6 +18,7 @@ import {
   Easing,
   StatusBar,
   ActivityIndicator,
+  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -22,41 +26,30 @@ import { NodeBackground } from '@/components/NodeBackground';
 import { useWallet } from '@/hooks/useWallet';
 import { colors, fonts, spacing, radii } from '@/constants/tokens';
 
-// Dark theme values — inlined because colors.dark may not exist in all token setups
+// Dark theme values — inlined (not in tokens.ts)
 const DARK = {
   bgBase:        '#1C1712',
   textPrimary:   '#F0E8DF',
   textSecondary: '#9E8A7A',
 };
 
-// ─── Wallet option data ───────────────────────────────────────────────────────
+// ─── Play Store URLs for each wallet ─────────────────────────────────────────
 
-const WALLETS = [
-  {
-    id:      'solflare',
-    name:    'Solflare',
-    sub:     'Recommended for Seeker device',
-    primary: true,
-    // Color used for the logo background
-    logoBg:  '#1A56DB',
-    initial: 'SF',
-  },
-  {
-    id:      'phantom',
-    name:    'Phantom',
-    sub:     'Popular Solana wallet',
-    primary: false,
-    logoBg:  '#6C52E1',
-    initial: 'PH',
-  },
-  {
-    id:      'other',
-    name:    'Other wallet',
-    sub:     'Any MWA-compatible wallet',
-    primary: false,
-    logoBg:  'transparent',
-    initial: '◈',
-  },
+const PLAY_STORE = {
+  phantom:   'https://play.google.com/store/apps/details?id=app.phantom',
+  glow:      'https://play.google.com/store/apps/details?id=io.glow.app',
+  backpack:  'https://play.google.com/store/apps/details?id=app.backpack',
+  magiceden: 'https://play.google.com/store/apps/details?id=io.magiceden.wallet',
+};
+
+// ─── "Other wallets" expanded list ───────────────────────────────────────────
+// Shown when user taps the "Other wallet" row.
+// Each entry has a Play Store install link.
+
+const OTHER_WALLETS = [
+  { id: 'glow',      name: 'Glow',         sub: 'Solana-native wallet',       initial: 'GL', logoBg: '#2D6BE4' },
+  { id: 'backpack',  name: 'Backpack',      sub: 'xNFT wallet by Coral',       initial: 'BP', logoBg: '#E33E3E' },
+  { id: 'magiceden', name: 'Magic Eden',    sub: 'Marketplace wallet',         initial: 'ME', logoBg: '#E542A3' },
 ];
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -64,9 +57,14 @@ const WALLETS = [
 export default function ConnectScreen() {
   const router = useRouter();
   const { connect } = useWallet();
-  const [connecting, setConnecting] = useState<string | null>(null); // wallet id being connected
 
-  // Ring pulse animation — three concentric rings that expand and fade
+  // Which wallet row is currently loading (MWA is open)
+  const [connecting, setConnecting] = useState<string | null>(null);
+
+  // Whether the "Other wallet" section is expanded
+  const [otherExpanded, setOtherExpanded] = useState(false);
+
+  // Ring pulse animation — three concentric rings
   const ring1 = useRef(new Animated.Value(0)).current;
   const ring2 = useRef(new Animated.Value(0)).current;
   const ring3 = useRef(new Animated.Value(0)).current;
@@ -74,8 +72,10 @@ export default function ConnectScreen() {
   // Content entrance
   const contentAnim = useRef(new Animated.Value(0)).current;
 
+  // "Other" section expand animation
+  const expandAnim = useRef(new Animated.Value(0)).current;
+
   useEffect(() => {
-    // Entrance animation
     Animated.timing(contentAnim, {
       toValue: 1,
       duration: 350,
@@ -84,7 +84,6 @@ export default function ConnectScreen() {
       useNativeDriver: true,
     }).start();
 
-    // Staggered pulsing rings — ring1 leads, ring2 and ring3 follow
     function pulseRing(anim: Animated.Value, delay: number) {
       setTimeout(() => {
         Animated.loop(
@@ -96,11 +95,7 @@ export default function ConnectScreen() {
               useNativeDriver: true,
             }),
             Animated.delay(200),
-            Animated.timing(anim, {
-              toValue: 0,
-              duration: 0,
-              useNativeDriver: true,
-            }),
+            Animated.timing(anim, { toValue: 0, duration: 0, useNativeDriver: true }),
           ]),
         ).start();
       }, delay);
@@ -111,17 +106,47 @@ export default function ConnectScreen() {
     pulseRing(ring3, 1400);
   }, []);
 
+  // Animate "Other" expand / collapse
+  useEffect(() => {
+    Animated.timing(expandAnim, {
+      toValue: otherExpanded ? 1 : 0,
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [otherExpanded]);
+
   // ── Handlers ───────────────────────────────────────────────────────────────
 
+  // Open a Play Store link for a wallet that isn't installed
+  const handleInstall = (walletId: keyof typeof PLAY_STORE) => {
+    Linking.openURL(PLAY_STORE[walletId]);
+  };
+
+  // Generic MWA connect — used for Solflare and "other" flow
   const handleConnect = async (walletId: string) => {
-    if (connecting) return; // prevent double-tap
+    if (connecting) return;
     setConnecting(walletId);
-    await connect(); // MWA handles the actual wallet picker
-    // If connect() succeeded, useWallet sets walletAddress in the store.
-    // index.tsx reads walletAddress and if connected, shows the feed.
-    // If it failed, connect() shows its own Alert. Either way, clear loading.
+    await connect();
     setConnecting(null);
-    // Navigate to feed — index.tsx will redirect back to landing if still disconnected
+    router.replace('/');
+  };
+
+  // Phantom-specific: check if Phantom is actually installed first.
+  // If not installed → open Play Store silently (no confusing Solflare opening).
+  // If installed → call connect() normally; Android will show both wallets.
+  const handlePhantom = async () => {
+    if (connecting) return;
+    const installed = await Linking.canOpenURL('phantom://');
+    if (!installed) {
+      // Phantom not on device — send straight to Play Store
+      handleInstall('phantom');
+      return;
+    }
+    // Phantom is installed — MWA will now find it
+    setConnecting('phantom');
+    await connect();
+    setConnecting(null);
     router.replace('/');
   };
 
@@ -161,7 +186,6 @@ export default function ConnectScreen() {
 
           {/* ── Pulsing ring + wallet icon ── */}
           <View style={styles.ringContainer}>
-            {/* Outer rings expand outward and fade */}
             {[ring3, ring2, ring1].map((ring, i) => (
               <Animated.View
                 key={i}
@@ -182,14 +206,12 @@ export default function ConnectScreen() {
                 ]}
               />
             ))}
-            {/* Center — 3D raised logo button */}
             <View style={styles.walletIconWrap}>
               <Image
                 source={require('../assets/images/logo-without-text.png')}
                 style={styles.walletLogoImage}
                 resizeMode="cover"
               />
-              {/* Top-left highlight for raised look */}
               <View style={styles.walletLogoHighlight} pointerEvents="none" />
             </View>
           </View>
@@ -200,17 +222,102 @@ export default function ConnectScreen() {
             Your wallet is your identity.{'\n'}No account needed — just connect and start.
           </Text>
 
-          {/* ── Wallet options ── */}
+          {/* ── Wallet list ── */}
           <View style={styles.walletList}>
-            {WALLETS.map((w) => (
-              <WalletOption
-                key={w.id}
-                wallet={w}
-                loading={connecting === w.id}
+
+            {/* Solflare — recommended, direct MWA */}
+            <WalletRow
+              name="Solflare"
+              sub="Recommended for Seeker device"
+              initial="SF"
+              logoBg="#1A56DB"
+              primary
+              loading={connecting === 'solflare'}
+              disabled={!!connecting}
+              onPress={() => handleConnect('solflare')}
+            />
+
+            {/* Phantom — checks if installed; if not, opens Play Store silently */}
+            <WalletRow
+              name="Phantom"
+              sub="Popular Solana wallet"
+              initial="PH"
+              logoBg="#6C52E1"
+              loading={connecting === 'phantom'}
+              disabled={!!connecting}
+              onPress={handlePhantom}
+            />
+
+            {/* Other wallet — expandable section */}
+            <View>
+              <WalletRow
+                name={otherExpanded ? 'Other wallets ↑' : 'Other wallets'}
+                sub="Glow, Backpack, Magic Eden & more"
+                initial="◈"
+                logoBg="transparent"
+                isOther
+                loading={connecting === 'other'}
                 disabled={!!connecting}
-                onPress={() => handleConnect(w.id)}
+                onPress={() => setOtherExpanded(!otherExpanded)}
               />
-            ))}
+
+              {/* Expanded wallet list */}
+              {otherExpanded && (
+                <Animated.View
+                  style={[
+                    styles.otherExpanded,
+                    {
+                      opacity: expandAnim,
+                      transform: [{
+                        translateY: expandAnim.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [-8, 0],
+                        }),
+                      }],
+                    },
+                  ]}
+                >
+                  {/* Individual other wallets — each goes to Play Store */}
+                  {OTHER_WALLETS.map((w) => (
+                    <TouchableOpacity
+                      key={w.id}
+                      style={styles.otherRow}
+                      onPress={() => handleInstall(w.id as keyof typeof PLAY_STORE)}
+                      activeOpacity={0.75}
+                    >
+                      <View style={[styles.otherLogo, { backgroundColor: w.logoBg }]}>
+                        <Text style={styles.otherLogoText}>{w.initial}</Text>
+                      </View>
+                      <View style={styles.otherLabel}>
+                        <Text style={styles.otherName}>{w.name}</Text>
+                        <Text style={styles.otherSub}>{w.sub}</Text>
+                      </View>
+                      <Text style={styles.otherInstall}>Install →</Text>
+                    </TouchableOpacity>
+                  ))}
+
+                  {/* Divider */}
+                  <View style={styles.otherDivider} />
+
+                  {/* Connect any MWA wallet already installed */}
+                  <TouchableOpacity
+                    style={styles.otherConnectAny}
+                    onPress={() => handleConnect('other')}
+                    disabled={!!connecting}
+                    activeOpacity={0.8}
+                  >
+                    {connecting === 'other' ? (
+                      <ActivityIndicator size="small" color={colors.brand} />
+                    ) : (
+                      <Text style={styles.otherConnectAnyText}>
+                        Connect installed wallet
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                </Animated.View>
+              )}
+            </View>
+
           </View>
 
           {/* ── Fine print ── */}
@@ -225,40 +332,35 @@ export default function ConnectScreen() {
   );
 }
 
-// ─── Wallet Option Row ────────────────────────────────────────────────────────
+// ─── Wallet Row ───────────────────────────────────────────────────────────────
 
-function WalletOption({
-  wallet,
-  loading,
-  disabled,
-  onPress,
-}: {
-  wallet: typeof WALLETS[0];
+interface WalletRowProps {
+  name: string;
+  sub: string;
+  initial: string;
+  logoBg: string;
+  primary?: boolean;
+  isOther?: boolean;
   loading: boolean;
   disabled: boolean;
   onPress: () => void;
-}) {
+}
+
+function WalletRow({
+  name, sub, initial, logoBg, primary, isOther, loading, disabled, onPress,
+}: WalletRowProps) {
   const scale = useRef(new Animated.Value(1)).current;
 
   const handlePressIn = () => {
     if (disabled) return;
-    Animated.timing(scale, {
-      toValue: 0.97,
-      duration: 80,
-      useNativeDriver: true,
-    }).start();
+    Animated.timing(scale, { toValue: 0.97, duration: 80, useNativeDriver: true }).start();
   };
 
   const handlePressOut = () => {
     Animated.timing(scale, {
-      toValue: 1,
-      duration: 120,
-      easing: Easing.out(Easing.back(2)),
-      useNativeDriver: true,
+      toValue: 1, duration: 120, easing: Easing.out(Easing.back(2)), useNativeDriver: true,
     }).start();
   };
-
-  const isOther = wallet.id === 'other';
 
   return (
     <TouchableOpacity
@@ -271,33 +373,31 @@ function WalletOption({
       <Animated.View
         style={[
           optStyles.row,
-          wallet.primary && optStyles.rowPrimary,
+          primary && optStyles.rowPrimary,
           isOther && optStyles.rowOther,
           { transform: [{ scale }] },
         ]}
       >
-        {/* Logo / avatar */}
+        {/* Logo */}
         <View
           style={[
             optStyles.logo,
-            { backgroundColor: isOther ? 'rgba(240,232,223,0.06)' : wallet.logoBg },
+            { backgroundColor: isOther ? 'rgba(240,232,223,0.06)' : logoBg },
             isOther && optStyles.logoOther,
           ]}
         >
           <Text style={[optStyles.logoText, isOther && optStyles.logoTextOther]}>
-            {wallet.initial}
+            {initial}
           </Text>
         </View>
 
         {/* Label */}
         <View style={optStyles.labelWrap}>
-          <Text style={[optStyles.name, isOther && optStyles.nameOther]}>
-            {wallet.name}
-          </Text>
-          <Text style={optStyles.sub}>{wallet.sub}</Text>
+          <Text style={[optStyles.name, isOther && optStyles.nameOther]}>{name}</Text>
+          <Text style={optStyles.sub}>{sub}</Text>
         </View>
 
-        {/* Right side: loading spinner or arrow */}
+        {/* Right: spinner or arrow */}
         {loading ? (
           <ActivityIndicator size="small" color={colors.brand} />
         ) : (
@@ -307,6 +407,8 @@ function WalletOption({
     </TouchableOpacity>
   );
 }
+
+// ─── Option styles ────────────────────────────────────────────────────────────
 
 const optStyles = StyleSheet.create({
   row: {
@@ -353,38 +455,32 @@ const optStyles = StyleSheet.create({
     fontFamily: fonts.body,
   },
 
-  labelWrap: {
-    flex: 1,
-  },
+  labelWrap: { flex: 1 },
   name: {
     fontFamily: fonts.bodyMedium,
     fontSize: 14,
     color: DARK.textPrimary,
     marginBottom: 2,
   },
-  nameOther: {
-    color: DARK.textSecondary,
-  },
+  nameOther: { color: DARK.textSecondary },
   sub: {
     fontFamily: fonts.body,
     fontSize: 11,
     color: DARK.textSecondary,
   },
-
   arrow: {
     fontSize: 16,
     color: DARK.textSecondary,
   },
 });
 
-// ─── Styles ───────────────────────────────────────────────────────────────────
+// ─── Main styles ──────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: DARK.bgBase,
   },
-
   safeArea: {
     flex: 1,
     paddingHorizontal: spacing.xl,
@@ -421,7 +517,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: spacing.xl2,
   },
-
   ring: {
     position: 'absolute',
     width: 88,
@@ -430,7 +525,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.brand,
   },
-
   walletIconWrap: {
     width: 88,
     height: 88,
@@ -438,7 +532,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: 2,
     borderColor: 'rgba(200, 119, 90, 0.40)',
-    // 3D multi-layer shadow: brand color offset top-left
     shadowColor: colors.brand,
     shadowOffset: { width: -3, height: 8 },
     shadowOpacity: 0.55,
@@ -450,7 +543,6 @@ const styles = StyleSheet.create({
     height: 88,
     borderRadius: 44,
   },
-  // Top-left shimmer — convex raised surface highlight
   walletLogoHighlight: {
     position: 'absolute',
     top: 4,
@@ -459,10 +551,6 @@ const styles = StyleSheet.create({
     height: 34,
     borderRadius: 17,
     backgroundColor: 'rgba(255, 255, 255, 0.20)',
-    shadowColor: '#ffffff',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.5,
-    shadowRadius: 8,
   },
 
   // ── Title ──
@@ -489,6 +577,72 @@ const styles = StyleSheet.create({
     width: '100%',
     gap: 10,
     marginBottom: spacing.xl,
+  },
+
+  // ── Other expanded section ──
+  otherExpanded: {
+    marginTop: 6,
+    backgroundColor: 'rgba(240, 232, 223, 0.04)',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(240, 232, 223, 0.07)',
+    overflow: 'hidden',
+  },
+  otherRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 12,
+    gap: 12,
+  },
+  otherLogo: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  otherLogoText: {
+    fontFamily: fonts.monoMedium,
+    fontSize: 10,
+    color: 'rgba(255,255,255,0.9)',
+    letterSpacing: 0.3,
+  },
+  otherLabel: { flex: 1 },
+  otherName: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13,
+    color: DARK.textPrimary,
+    marginBottom: 1,
+  },
+  otherSub: {
+    fontFamily: fonts.body,
+    fontSize: 10,
+    color: DARK.textSecondary,
+  },
+  otherInstall: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 11,
+    color: colors.brand,
+  },
+
+  otherDivider: {
+    height: 1,
+    backgroundColor: 'rgba(240, 232, 223, 0.06)',
+    marginHorizontal: spacing.lg,
+  },
+
+  // "Connect installed wallet" button at bottom of expanded section
+  otherConnectAny: {
+    paddingVertical: 14,
+    paddingHorizontal: spacing.lg,
+    alignItems: 'center',
+  },
+  otherConnectAnyText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13,
+    color: colors.brand,
   },
 
   // ── Note ──

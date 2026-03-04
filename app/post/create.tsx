@@ -11,10 +11,10 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -36,10 +36,14 @@ export default function CreatePostScreen() {
   const walletAddress  = useAppStore((s) => s.walletAddress);
   const { createPost, loading, error: postError, clearError } = usePost();
 
-  const [title, setTitle]                 = useState('');
-  const [body, setBody]                   = useState('');
-  const [balanceError, setBalanceError]   = useState<string | null>(null);
+  const [title, setTitle]                     = useState('');
+  const [body, setBody]                       = useState('');
+  const [balanceError, setBalanceError]       = useState<string | null>(null);
   const [checkingBalance, setCheckingBalance] = useState(false);
+
+  // Modal states
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [showSuccessModal, setShowSuccessModal] = useState(false);
 
   // Total chars used — title + separator (if title exists) + body
   const totalChars = title.trim()
@@ -67,8 +71,8 @@ export default function CreatePostScreen() {
     setCheckingBalance(true);
     setBalanceError(null);
     try {
-      const conn    = getConnection();
-      const pubkey  = new PublicKey(walletAddress);
+      const conn     = getConnection();
+      const pubkey   = new PublicKey(walletAddress);
       const lamports = await conn.getBalance(pubkey, 'confirmed');
       if (lamports < MIN_BALANCE_LAMPORTS) {
         const hasSol = (lamports / LAMPORTS_PER_SOL).toFixed(4);
@@ -86,30 +90,41 @@ export default function CreatePostScreen() {
     }
   }, [walletAddress]);
 
-  // ── Post handler ──────────────────────────────────────────────────────────
-  const handlePost = async () => {
+  // ── Tap "Post" in header → balance check → show confirm modal ─────────────
+  const handlePostPress = async () => {
     if (!canPost) return;
-
     const hasEnough = await checkBalance();
     if (!hasEnough) return;
+    setShowConfirmModal(true);
+  };
 
-    // Combine title + body if title is present
+  // ── Confirmed inside modal → actually post onchain ────────────────────────
+  const handleConfirmedPost = async () => {
+    setShowConfirmModal(false);
+
     const content = title.trim()
       ? `${title.trim()}\n\n${body.trim()}`
       : body.trim();
 
     const sig = await createPost(content);
     if (sig) {
-      Alert.alert(
-        '✓ Posted Onchain',
-        'Your post is live. It may take a few seconds to appear in the feed.',
-        [{ text: 'OK', onPress: () => router.back() }]
-      );
+      setShowSuccessModal(true);
     }
   };
 
-  const displayError   = balanceError ?? postError ?? null;
-  const isLoading      = loading || checkingBalance;
+  // ── Success modal dismissed → go back to feed ─────────────────────────────
+  const handleSuccessDismiss = () => {
+    setShowSuccessModal(false);
+    router.back();
+  };
+
+  const displayError = balanceError ?? postError ?? null;
+  const isLoading    = loading || checkingBalance;
+
+  // Shortened wallet address for preview
+  const shortAddress = walletAddress
+    ? `${walletAddress.slice(0, 4)}...${walletAddress.slice(-4)}`
+    : '';
 
   return (
     <SafeAreaView style={styles.screen} edges={['top']}>
@@ -131,7 +146,7 @@ export default function CreatePostScreen() {
 
           <TouchableOpacity
             style={[styles.postButton, !canPost && styles.postButtonDisabled]}
-            onPress={handlePost}
+            onPress={handlePostPress}
             disabled={!canPost || isLoading}
             activeOpacity={0.8}
           >
@@ -252,6 +267,133 @@ export default function CreatePostScreen() {
           </View>
         )}
       </KeyboardAvoidingView>
+
+      {/* ─────────────────────────────────────────────────────────────────────
+          CONFIRM MODAL — post preview before signing
+      ───────────────────────────────────────────────────────────────────── */}
+      <Modal
+        visible={showConfirmModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowConfirmModal(false)}
+      >
+        {/* Scrim */}
+        <View style={styles.modalScrim}>
+          <View style={styles.confirmCard}>
+
+            {/* Header row */}
+            <View style={styles.confirmHeader}>
+              <Text style={styles.confirmHeaderTitle}>Review your post</Text>
+              <Text style={styles.confirmHeaderSub}>
+                Staking{' '}
+                <Text style={styles.confirmHeaderSolAmount}>◈ 0.001 SOL</Text>
+                {' '}to publish
+              </Text>
+            </View>
+
+            {/* Divider */}
+            <View style={styles.confirmDivider} />
+
+            {/* Post preview bubble */}
+            <View style={styles.previewBubble}>
+              {/* Author row */}
+              <View style={styles.previewAuthorRow}>
+                <View style={styles.previewAvatar}>
+                  <Text style={styles.previewAvatarText}>
+                    {walletAddress ? walletAddress.slice(0, 2).toUpperCase() : '??'}
+                  </Text>
+                </View>
+                <Text style={styles.previewAddress}>{shortAddress}</Text>
+              </View>
+
+              {/* Title (if present) */}
+              {title.trim().length > 0 && (
+                <Text style={styles.previewTitle}>{title.trim()}</Text>
+              )}
+
+              {/* Body */}
+              <Text style={styles.previewBody}>{body.trim()}</Text>
+
+              {/* Stake pill at bottom of preview */}
+              <View style={styles.previewStakePill}>
+                <Text style={styles.previewStakeText}>◈ staked</Text>
+              </View>
+            </View>
+
+            {/* Divider */}
+            <View style={styles.confirmDivider} />
+
+            {/* Warning note */}
+            <View style={styles.confirmWarningRow}>
+              <Text style={styles.confirmWarningIcon}>⚡</Text>
+              <Text style={styles.confirmWarningText}>
+                This action is permanent. Posts are stored onchain and cannot be deleted.
+              </Text>
+            </View>
+
+            {/* Action buttons */}
+            <View style={styles.confirmButtonRow}>
+              <TouchableOpacity
+                style={styles.confirmCancelButton}
+                onPress={() => setShowConfirmModal(false)}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.confirmCancelText}>Cancel</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.confirmPostButton}
+                onPress={handleConfirmedPost}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.confirmPostText}>Post Onchain</Text>
+              </TouchableOpacity>
+            </View>
+
+          </View>
+        </View>
+      </Modal>
+
+      {/* ─────────────────────────────────────────────────────────────────────
+          SUCCESS MODAL — replaces the cold Android Alert
+      ───────────────────────────────────────────────────────────────────── */}
+      <Modal
+        visible={showSuccessModal}
+        transparent
+        animationType="fade"
+        onRequestClose={handleSuccessDismiss}
+      >
+        <View style={styles.modalScrim}>
+          <View style={styles.successCard}>
+
+            {/* Green check circle */}
+            <View style={styles.successIconWrap}>
+              <Text style={styles.successIconText}>✓</Text>
+            </View>
+
+            <Text style={styles.successTitle}>Posted Onchain</Text>
+            <Text style={styles.successSubtitle}>
+              Your post is live. It may take a few seconds to appear in the feed.
+            </Text>
+
+            {/* Sol amount row */}
+            <View style={styles.successSolRow}>
+              <Text style={styles.successSolLabel}>Staked</Text>
+              <Text style={styles.successSolAmount}>◈ 0.001 SOL</Text>
+            </View>
+
+            <TouchableOpacity
+              style={styles.successButton}
+              onPress={handleSuccessDismiss}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.successButtonText}>Back to Feed</Text>
+            </TouchableOpacity>
+
+          </View>
+        </View>
+      </Modal>
+
     </SafeAreaView>
   );
 }
@@ -417,4 +559,252 @@ const styles = StyleSheet.create({
   },
   loadingTitle: { fontFamily: fonts.display, fontSize: 20, color: colors.textPrimary },
   loadingSubtitle: { fontFamily: fonts.body, fontSize: 13, color: colors.textSecondary },
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // SHARED MODAL STYLES
+  // ─────────────────────────────────────────────────────────────────────────
+  modalScrim: {
+    flex: 1,
+    backgroundColor: 'rgba(42, 31, 23, 0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.lg,
+  },
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // CONFIRM MODAL
+  // ─────────────────────────────────────────────────────────────────────────
+  confirmCard: {
+    width: '100%',
+    backgroundColor: colors.bgElevated,
+    borderRadius: radii.lg,
+    overflow: 'hidden',
+    ...shadows.floating,
+  },
+
+  // Header section
+  confirmHeader: {
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.xl,
+    paddingBottom: spacing.lg,
+  },
+  confirmHeaderTitle: {
+    fontFamily: fonts.display,
+    fontSize: 22,
+    color: colors.textPrimary,
+    marginBottom: 4,
+  },
+  confirmHeaderSub: {
+    fontFamily: fonts.body,
+    fontSize: 13,
+    color: colors.textSecondary,
+  },
+  confirmHeaderSolAmount: {
+    fontFamily: fonts.mono,
+    fontSize: 13,
+    color: colors.brand,
+  },
+
+  confirmDivider: {
+    height: 1,
+    backgroundColor: 'rgba(42, 31, 23, 0.07)',
+    marginHorizontal: spacing.xl,
+  },
+
+  // Post preview bubble
+  previewBubble: {
+    margin: spacing.lg,
+    backgroundColor: colors.bgSurface,
+    borderRadius: radii.md,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: 'rgba(42, 31, 23, 0.07)',
+  },
+  previewAuthorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  previewAvatar: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: colors.brandMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: colors.brandRing,
+  },
+  previewAvatarText: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 10,
+    color: colors.brand,
+  },
+  previewAddress: {
+    fontFamily: fonts.mono,
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+  previewTitle: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 15,
+    color: colors.textPrimary,
+    marginBottom: 6,
+    lineHeight: 15 * 1.35,
+  },
+  previewBody: {
+    fontFamily: fonts.body,
+    fontSize: 14,
+    color: colors.textPrimary,
+    lineHeight: 14 * 1.65,
+  },
+  previewStakePill: {
+    alignSelf: 'flex-start',
+    marginTop: spacing.sm,
+    backgroundColor: colors.bgSunken,
+    borderRadius: radii.pill,
+    paddingVertical: 3,
+    paddingHorizontal: 10,
+  },
+  previewStakeText: {
+    fontFamily: fonts.mono,
+    fontSize: 11,
+    color: colors.textTertiary,
+  },
+
+  // Warning note
+  confirmWarningRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    marginHorizontal: spacing.xl,
+    marginTop: spacing.md,
+    marginBottom: spacing.lg,
+  },
+  confirmWarningIcon: {
+    fontSize: 12,
+    color: colors.warning,
+    marginTop: 1,
+  },
+  confirmWarningText: {
+    flex: 1,
+    fontFamily: fonts.body,
+    fontSize: 12,
+    color: colors.textTertiary,
+    lineHeight: 12 * 1.5,
+  },
+
+  // Buttons
+  confirmButtonRow: {
+    flexDirection: 'row',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(42, 31, 23, 0.07)',
+  },
+  confirmCancelButton: {
+    flex: 1,
+    paddingVertical: spacing.lg,
+    alignItems: 'center',
+    borderRightWidth: 1,
+    borderRightColor: 'rgba(42, 31, 23, 0.07)',
+  },
+  confirmCancelText: {
+    fontFamily: fonts.body,
+    fontSize: 15,
+    color: colors.textSecondary,
+  },
+  confirmPostButton: {
+    flex: 1.4,
+    paddingVertical: spacing.lg,
+    alignItems: 'center',
+    backgroundColor: colors.brand,
+  },
+  confirmPostText: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 15,
+    color: colors.textOnBrand,
+  },
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // SUCCESS MODAL
+  // ─────────────────────────────────────────────────────────────────────────
+  successCard: {
+    width: '100%',
+    backgroundColor: colors.bgElevated,
+    borderRadius: radii.lg,
+    padding: spacing.xl2,
+    alignItems: 'center',
+    gap: spacing.md,
+    ...shadows.floating,
+  },
+
+  // Check icon circle
+  successIconWrap: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: '#EAF4EE',   // muted success green tint — warm
+    borderWidth: 1.5,
+    borderColor: colors.success,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  successIconText: {
+    fontSize: 26,
+    color: colors.success,
+    fontFamily: fonts.bodySemiBold,
+  },
+
+  successTitle: {
+    fontFamily: fonts.display,
+    fontSize: 24,
+    color: colors.textPrimary,
+  },
+  successSubtitle: {
+    fontFamily: fonts.body,
+    fontSize: 14,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 14 * 1.6,
+  },
+
+  // SOL amount row
+  successSolRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
+    backgroundColor: colors.bgSunken,
+    borderRadius: radii.sm,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    marginTop: 4,
+  },
+  successSolLabel: {
+    fontFamily: fonts.body,
+    fontSize: 13,
+    color: colors.textSecondary,
+  },
+  successSolAmount: {
+    fontFamily: fonts.mono,
+    fontSize: 13,
+    color: colors.brand,
+  },
+
+  // Back to feed button
+  successButton: {
+    width: '100%',
+    backgroundColor: colors.brand,
+    borderRadius: radii.pill,
+    paddingVertical: spacing.md + 2,
+    alignItems: 'center',
+    marginTop: 4,
+    ...shadows.card,
+  },
+  successButtonText: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 15,
+    color: colors.textOnBrand,
+  },
 });

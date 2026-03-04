@@ -69,7 +69,6 @@ function parseContent(raw: string): { title: string | null; body: string } {
   if (sep === -1) return { title: null, body: raw };
   const title = raw.slice(0, sep).trim();
   const body  = raw.slice(sep + 2).trim();
-  // If title is empty after trimming, treat whole thing as body
   if (!title) return { title: null, body: raw };
   return { title, body };
 }
@@ -98,7 +97,6 @@ export default function PostCard({
   const router    = useRouter();
   const isOwnPost = currentWallet === post.author;
 
-  // Controls whether the full body is shown (tap to expand)
   const [expanded, setExpanded] = useState(false);
 
   const navigateToProfile = () => router.push(`/profile/${post.author}`);
@@ -127,12 +125,10 @@ export default function PostCard({
     if (isCompact) {
       return (
         <View>
-          {/* Title — bold, 1 line max */}
           {title ? (
             <Text style={cStyles.title} numberOfLines={1}>{title}</Text>
           ) : null}
 
-          {/* Body — 2 lines in compact, expands on tap */}
           <Text
             style={cStyles.content}
             numberOfLines={expanded ? undefined : 2}
@@ -140,7 +136,6 @@ export default function PostCard({
             {body || post.content}
           </Text>
 
-          {/* "Read more" / "Show less" — only if body is long enough to truncate */}
           {(body || post.content).length > 80 && (
             <TouchableOpacity
               onPress={() => setExpanded(!expanded)}
@@ -155,15 +150,11 @@ export default function PostCard({
       );
     }
 
-    // Full layout
     return (
       <View>
-        {/* Title */}
         {title ? (
           <Text style={styles.title}>{title}</Text>
         ) : null}
-
-        {/* Body — always fully shown in full layout */}
         <Text style={styles.content}>{body || post.content}</Text>
       </View>
     );
@@ -176,12 +167,11 @@ export default function PostCard({
         style={[
           cStyles.card,
           post.isRemoved && cStyles.cardRemoved,
-          isOwnPost && cStyles.cardOwn,
+          isOwnPost && cStyles.cardOwn,   // brand left border for own posts
         ]}
         activeOpacity={0.95}
         onPress={() => setExpanded(!expanded)}
       >
-        {/* Author row */}
         <View style={cStyles.authorRow}>
           <TouchableOpacity onPress={navigateToProfile}>
             <View style={[cStyles.avatar, isOwnPost && cStyles.avatarOwn]}>
@@ -201,13 +191,10 @@ export default function PostCard({
           </View>
         </View>
 
-        {/* Content with title + truncation */}
         {renderContent(true)}
 
-        {/* Divider */}
         <View style={cStyles.divider} />
 
-        {/* Action row */}
         <View style={cStyles.actionRow}>
           {post.tipsReceived > 0 ? (
             <View style={cStyles.solRow}>
@@ -259,7 +246,7 @@ export default function PostCard({
       style={[
         styles.card,
         post.isRemoved && styles.cardRemoved,
-        isOwnPost && styles.cardOwn,
+        isOwnPost && styles.cardOwn,    // brand left border for own posts
       ]}
       activeOpacity={0.97}
       onPress={() => {}}
@@ -425,12 +412,15 @@ const cStyles = StyleSheet.create({
     borderRadius: radii.md,
     padding: 10,
     ...shadows.card,
+    // All cards get a subtle warm left border
     borderWidth: 1,
     borderColor: 'rgba(42, 31, 23, 0.05)',
+    borderLeftWidth: 2,
+    borderLeftColor: 'rgba(42, 31, 23, 0.12)',
   },
   cardRemoved: { opacity: 0.4 },
+  // Own posts: override left border with brand terracotta
   cardOwn: {
-    borderLeftWidth: 2,
     borderLeftColor: colors.brand,
   },
 
@@ -483,7 +473,6 @@ const cStyles = StyleSheet.create({
     color: colors.danger,
   },
 
-  // Title — compact
   title: {
     fontFamily: fonts.bodySemiBold,
     fontSize: 12,
@@ -492,7 +481,6 @@ const cStyles = StyleSheet.create({
     letterSpacing: 0.1,
   },
 
-  // Body — compact, 2 lines by default
   content: {
     fontFamily: fonts.body,
     fontSize: 13,
@@ -559,12 +547,15 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     padding: spacing.lg,
     ...shadows.card,
+    // All cards get a subtle warm left border
     borderWidth: 1,
     borderColor: 'rgba(42, 31, 23, 0.05)',
+    borderLeftWidth: 2,
+    borderLeftColor: 'rgba(42, 31, 23, 0.12)',
   },
   cardRemoved: { opacity: 0.4 },
+  // Own posts: override left border with brand terracotta
   cardOwn: {
-    borderLeftWidth: 2,
     borderLeftColor: colors.brand,
   },
 
@@ -616,7 +607,6 @@ const styles = StyleSheet.create({
     color: colors.danger,
   },
 
-  // Title — full layout
   title: {
     fontFamily: fonts.bodySemiBold,
     fontSize: 16,
@@ -625,7 +615,6 @@ const styles = StyleSheet.create({
     letterSpacing: 0.1,
   },
 
-  // Body — full layout, always fully visible
   content: {
     fontFamily: fonts.body,
     fontSize: 15,
