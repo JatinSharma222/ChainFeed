@@ -1,12 +1,16 @@
 // hooks/useWallet.ts
 // Real MWA wallet connection using Solana Mobile Wallet Adapter.
-// Solflare returns the wallet address as a base64 string — we convert it to base58.
+// Wallet address is saved to AsyncStorage so the user stays connected on relaunch.
 
 import { useCallback } from 'react';
 import { Alert } from 'react-native';
 import { transact } from '@solana-mobile/mobile-wallet-adapter-protocol-web3js';
 import { PublicKey } from '@solana/web3.js';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppStore } from '@/store/useAppStore';
+
+// Key used to persist wallet address between sessions
+export const WALLET_STORAGE_KEY = 'chainfeed_wallet_address';
 
 const APP_IDENTITY = {
   name: 'ChainFeed',
@@ -31,7 +35,6 @@ export function useWallet() {
       await transact(async (wallet) => {
         const authResult = await wallet.authorize({
           identity: APP_IDENTITY,
-          // no chain param — let wallet use its default
         });
 
         const firstAccount = authResult.accounts[0];
@@ -39,10 +42,16 @@ export function useWallet() {
           throw new Error('No accounts returned from wallet');
         }
 
-        // Solflare sends address as base64 — convert to base58 for Solana use
+        // Solflare sends address as base64 — convert to base58
         const address = base64ToBase58(firstAccount.address);
+
+        // Save to Zustand store (in-memory)
         setWallet(address);
-        console.log('Wallet connected:', address);
+
+        // Save to AsyncStorage so it survives app restarts
+        await AsyncStorage.setItem(WALLET_STORAGE_KEY, address);
+
+        console.log('Wallet connected and saved:', address);
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Wallet connection failed';
@@ -51,8 +60,17 @@ export function useWallet() {
     }
   }, [setWallet]);
 
-  const disconnect = useCallback(() => {
+  const disconnect = useCallback(async () => {
+    // Clear from Zustand store
     clearWallet();
+
+    // Clear from AsyncStorage so user sees landing screen next launch
+    try {
+      await AsyncStorage.removeItem(WALLET_STORAGE_KEY);
+      console.log('Wallet disconnected and cleared from storage');
+    } catch (err) {
+      console.error('Failed to clear wallet from storage:', err);
+    }
   }, [clearWallet]);
 
   return {

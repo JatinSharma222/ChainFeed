@@ -10,9 +10,9 @@ import {
   StyleSheet,
   Pressable,
   Linking,
-  Share,
   useWindowDimensions,
 } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { colors, fonts, radii, spacing } from '@/constants/tokens';
@@ -223,7 +223,7 @@ export default function ProfileScreen() {
   // ── Handlers ──────────────────────────────────────────────────────────────
 
   const handleCopyAddress = async () => {
-    await Share.share({ message: walletAddress });
+    await Clipboard.setStringAsync(walletAddress);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };

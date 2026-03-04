@@ -1,12 +1,7 @@
 // app/index.tsx
 // Main feed screen. Two-column masonry layout.
 // Redirects to /landing if wallet is not connected.
-// New additions vs previous version:
-//   - NodeBackground (light mode) behind the feed
-//   - Two-column masonry layout replacing FlatList
-//   - Floating pill bottom nav
-//   - Gradient fog fade at the bottom edge
-//   - Redirect to /landing when no wallet connected
+// Bottom nav is now in _layout.tsx — removed from this file.
 
 import React from 'react';
 import {
@@ -29,14 +24,9 @@ import SkeletonPostCard from '../components/SkeletonPostCard';
 import { WalletButton } from '../components/WalletButton';
 import { NodeBackground } from '../components/NodeBackground';
 import { PostAccount } from '../lib/anchor';
-import { colors, fonts, spacing, radii, shadows } from '../constants/tokens';
+import { colors, fonts, spacing, radii } from '../constants/tokens';
 
 // ─── Masonry helper ───────────────────────────────────────────────────────────
-// Splits posts into two columns by alternating index.
-// Left column: indices 0, 2, 4 ...
-// Right column: indices 1, 3, 5 ...
-// This creates the natural height variation of a masonry grid.
-
 function splitMasonry(posts: PostAccount[]): [PostAccount[], PostAccount[]] {
   const left:  PostAccount[] = [];
   const right: PostAccount[] = [];
@@ -50,9 +40,6 @@ export default function FeedScreen() {
   const router         = useRouter();
   const walletAddress  = useAppStore((s) => s.walletAddress);
 
-  // ── ALL hooks must be called before any early return ──
-  // React requires the same number of hooks every render.
-  // Moving useFeed() and useWindowDimensions() above the redirect guard.
   const {
     posts,
     loading,
@@ -71,8 +58,7 @@ export default function FeedScreen() {
   const [leftPosts, rightPosts] = splitMasonry(posts);
   const skeletonCount = Math.ceil(screenHeight / 160) + 2;
 
-  // ── Guard — redirect to landing if no wallet ──
-  // Placed AFTER all hooks so React sees consistent hook count on every render.
+  // Redirect to landing if no wallet (e.g. user disconnected)
   if (!walletAddress) {
     return <Redirect href="/landing" />;
   }
@@ -90,7 +76,6 @@ export default function FeedScreen() {
                 style={styles.headerLogo}
                 resizeMode="cover"
               />
-              {/* Tiny top-left highlight — raised button feel even at 34px */}
               <View style={styles.headerLogoHighlight} pointerEvents="none" />
             </View>
             <Text style={styles.wordmark}>ChainFeed</Text>
@@ -121,7 +106,6 @@ export default function FeedScreen() {
 
         {/* ── Header ── */}
         <View style={styles.header}>
-          {/* Logo icon + wordmark — tapping logo scrolls back to top */}
           <View style={styles.headerLeft}>
             <View style={styles.headerLogoWrap}>
               <Image
@@ -129,7 +113,6 @@ export default function FeedScreen() {
                 style={styles.headerLogo}
                 resizeMode="cover"
               />
-              {/* Tiny top-left highlight — raised button feel even at 34px */}
               <View style={styles.headerLogoHighlight} pointerEvents="none" />
             </View>
             <Text style={styles.wordmark}>ChainFeed</Text>
@@ -137,7 +120,7 @@ export default function FeedScreen() {
           <WalletButton />
         </View>
 
-        {/* ── Soft error banner (refresh failed, stale posts visible) ── */}
+        {/* ── Soft error banner ── */}
         {refreshError && hasPosts && (
           <View style={styles.softErrorBanner}>
             <Text style={styles.softErrorText}>⚠ Refresh failed — showing last known posts</Text>
@@ -149,21 +132,12 @@ export default function FeedScreen() {
 
         {/* ── Sort tabs ── */}
         <View style={styles.sortTabsContainer}>
-          <SortTab
-            label="Recent"
-            active={sortMode === 'recent'}
-            onPress={() => setSortMode('recent')}
-          />
-          <SortTab
-            label="Trending"
-            active={sortMode === 'trending'}
-            onPress={() => setSortMode('trending')}
-          />
+          <SortTab label="Recent"   active={sortMode === 'recent'}   onPress={() => setSortMode('recent')}   />
+          <SortTab label="Trending" active={sortMode === 'trending'} onPress={() => setSortMode('trending')} />
         </View>
 
         {/* ── Feed content ── */}
         {loading && !hasPosts ? (
-          // Skeleton loading — two columns of placeholder cards
           <ScrollView
             style={styles.feedScroll}
             contentContainerStyle={styles.masonryContainer}
@@ -181,9 +155,7 @@ export default function FeedScreen() {
               ))}
             </View>
           </ScrollView>
-
         ) : (
-          // Real masonry feed
           <ScrollView
             style={styles.feedScroll}
             contentContainerStyle={styles.masonryContainer}
@@ -198,7 +170,6 @@ export default function FeedScreen() {
             }
           >
             {hasPosts ? (
-              // Two-column masonry
               <>
                 <View style={styles.masonryCol}>
                   {leftPosts.map((post) => (
@@ -224,14 +195,11 @@ export default function FeedScreen() {
                 </View>
               </>
             ) : (
-              // Empty state — full width, not in masonry columns
               <View style={styles.emptyState}>
                 <Text style={styles.emptyIcon}>◈</Text>
                 <Text style={styles.emptyTitle}>No posts yet</Text>
                 <Text style={styles.emptySubtitle}>
-                  {walletAddress
-                    ? 'Be the first to post onchain.'
-                    : 'Connect your wallet to post.'}
+                  {walletAddress ? 'Be the first to post onchain.' : 'Connect your wallet to post.'}
                 </Text>
                 {walletAddress && (
                   <TouchableOpacity
@@ -249,23 +217,12 @@ export default function FeedScreen() {
 
       </SafeAreaView>
 
-      {/* ── Fog fade — pure RN, no native modules needed ── */}
-      {/* Four stacked views simulate a gradient from transparent to bgBase */}
+      {/* Fog fade — sits above scroll, below nav */}
       <View style={styles.fogContainer} pointerEvents="none">
         <View style={[styles.fogLayer, { opacity: 0.0 }]} />
         <View style={[styles.fogLayer, { opacity: 0.4 }]} />
         <View style={[styles.fogLayer, { opacity: 0.75 }]} />
         <View style={[styles.fogLayer, { opacity: 1.0  }]} />
-      </View>
-
-      {/* ── Floating pill bottom nav ── */}
-      <View style={styles.bottomNavWrapper}>
-        <View style={styles.bottomNav}>
-          <NavItem shape="home"    label="Feed"    active onPress={() => {}} />
-          <NavItem shape="search"  label="Search"  active={false} onPress={() => {}} />
-          <NavItem shape="create"  label="Post"    active={false} onPress={() => router.push('/post/create')} isCreate />
-          <NavItem shape="profile" label="Profile" active={false} onPress={() => router.push(`/profile/${walletAddress}`)} />
-        </View>
       </View>
     </View>
   );
@@ -273,127 +230,11 @@ export default function FeedScreen() {
 
 // ─── Sort Tab ─────────────────────────────────────────────────────────────────
 
-function SortTab({
-  label,
-  active,
-  onPress,
-}: {
-  label: string;
-  active: boolean;
-  onPress: () => void;
-}) {
+function SortTab({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
   return (
     <TouchableOpacity style={styles.sortTab} onPress={onPress} activeOpacity={0.7}>
-      <Text style={[styles.sortTabText, active && styles.sortTabTextActive]}>
-        {label}
-      </Text>
+      <Text style={[styles.sortTabText, active && styles.sortTabTextActive]}>{label}</Text>
       {active && <View style={styles.sortTabUnderline} />}
-    </TouchableOpacity>
-  );
-}
-
-// ─── Nav Item ─────────────────────────────────────────────────────────────────
-// Each tab has an icon shape (drawn with Views/Text) + a text label.
-// Labels are the only reliable way to communicate tab purpose without a native icon lib.
-
-function NavItem({
-  shape,
-  label,
-  active,
-  onPress,
-  isCreate = false,
-}: {
-  shape: 'home' | 'search' | 'create' | 'profile';
-  label: string;
-  active: boolean;
-  onPress: () => void;
-  isCreate?: boolean;
-}) {
-  const iconColor  = active ? colors.brand : colors.textTertiary;
-  const labelColor = active ? colors.brand : colors.textTertiary;
-
-  const renderShape = () => {
-    switch (shape) {
-      case 'home':
-        // House: triangle roof + rectangle body
-        return (
-          <View style={{ alignItems: 'center', justifyContent: 'center', width: 20, height: 20 }}>
-            {/* Roof triangle */}
-            <View style={{
-              width: 0, height: 0,
-              borderLeftWidth: 10, borderRightWidth: 10, borderBottomWidth: 8,
-              borderLeftColor: 'transparent', borderRightColor: 'transparent',
-              borderBottomColor: iconColor,
-              marginBottom: 0,
-            }} />
-            {/* Body */}
-            <View style={{
-              width: 13, height: 8,
-              backgroundColor: iconColor,
-              borderRadius: 1,
-            }} />
-          </View>
-        );
-      case 'search':
-        // Magnifying glass: circle + handle
-        return (
-          <View style={{ width: 20, height: 20, alignItems: 'center', justifyContent: 'center' }}>
-            <View style={{
-              width: 13, height: 13, borderRadius: 7,
-              borderWidth: 2, borderColor: iconColor,
-              position: 'absolute', top: 0, left: 0,
-            }} />
-            {/* Handle */}
-            <View style={{
-              width: 2, height: 6,
-              backgroundColor: iconColor,
-              borderRadius: 1,
-              position: 'absolute',
-              bottom: 0, right: 1,
-              transform: [{ rotate: '-45deg' }],
-            }} />
-          </View>
-        );
-      case 'create':
-        // Plus sign
-        return (
-          <View style={{ width: 20, height: 20, alignItems: 'center', justifyContent: 'center' }}>
-            <View style={{ width: 18, height: 2, backgroundColor: iconColor, borderRadius: 1, position: 'absolute' }} />
-            <View style={{ width: 2, height: 18, backgroundColor: iconColor, borderRadius: 1, position: 'absolute' }} />
-          </View>
-        );
-      case 'profile':
-        // Circle head + rounded shoulders
-        return (
-          <View style={{ width: 20, height: 20, alignItems: 'center', justifyContent: 'center' }}>
-            {/* Head */}
-            <View style={{
-              width: 8, height: 8, borderRadius: 4,
-              backgroundColor: iconColor,
-              marginBottom: 2,
-            }} />
-            {/* Shoulders arc */}
-            <View style={{
-              width: 14, height: 7, borderRadius: 7,
-              backgroundColor: iconColor,
-            }} />
-          </View>
-        );
-    }
-  };
-
-  return (
-    <TouchableOpacity
-      style={styles.navItem}
-      onPress={onPress}
-      activeOpacity={0.7}
-    >
-      <View style={[styles.navIconWrap, active && !isCreate && styles.navIconWrapActive]}>
-        {renderShape()}
-      </View>
-      <Text style={[styles.navLabel, { color: labelColor }, isCreate && styles.navLabelCreate]}>
-        {label}
-      </Text>
     </TouchableOpacity>
   );
 }
@@ -405,10 +246,9 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.bgBase,
   },
-
   screen: {
     flex: 1,
-    backgroundColor: 'transparent', // let NodeBackground show through
+    backgroundColor: 'transparent',
   },
 
   // ── Header ──
@@ -418,39 +258,31 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: spacing.lg,
-    // Frosted glass — semi-transparent so nodes peek through
     backgroundColor: 'rgba(250, 248, 245, 0.82)',
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(42, 31, 23, 0.06)',
   },
-  // Left side of header: logo circle + wordmark text
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
   },
-
-  // Circular header logo — compact 3D raised button
   headerLogoWrap: {
     width: 34,
     height: 34,
     borderRadius: 17,
     overflow: 'hidden',
-    // Offset shadow: light from top-left → shadow bottom-right
     shadowColor: '#2A1F17',
     shadowOffset: { width: -2, height: 4 },
     shadowOpacity: 0.40,
     shadowRadius: 8,
     elevation: 8,
   },
-
   headerLogo: {
     width: 34,
     height: 34,
     borderRadius: 17,
   },
-
-  // Tiny highlight dot — top-left of the header logo
   headerLogoHighlight: {
     position: 'absolute',
     top: 3,
@@ -460,7 +292,6 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     backgroundColor: 'rgba(255, 255, 255, 0.28)',
   },
-
   wordmark: {
     fontFamily: fonts.display,
     fontSize: 22,
@@ -506,7 +337,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10,
     padding: 10,
-    paddingBottom: 140,
+    paddingBottom: 140, // clears fog fade + floating nav
     alignItems: 'flex-start',
     flexWrap: 'nowrap',
   },
@@ -514,12 +345,10 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 10,
   },
-  // Right column starts lower — this is the Pinterest stagger effect.
-  // Even with uniform card heights, this offset makes the grid feel dynamic.
   masonryColRight: {
     flex: 1,
     gap: 10,
-    marginTop: 28,
+    marginTop: 28, // Pinterest stagger effect
   },
 
   // ── Soft error banner ──
@@ -554,37 +383,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     gap: spacing.sm,
   },
-  hardErrorIcon: {
-    fontSize: 32,
-    color: colors.warning,
-    marginBottom: spacing.md,
-  },
-  hardErrorTitle: {
-    fontFamily: fonts.display,
-    fontSize: 22,
-    color: colors.textPrimary,
-    textAlign: 'center',
-  },
-  hardErrorMessage: {
-    fontFamily: fonts.body,
-    fontSize: 14,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    maxWidth: 280,
-    lineHeight: 22,
-  },
-  hardErrorButton: {
-    marginTop: spacing.lg,
-    backgroundColor: colors.brand,
-    borderRadius: radii.pill,
-    paddingVertical: 12,
-    paddingHorizontal: 32,
-  },
-  hardErrorButtonText: {
-    fontFamily: fonts.bodySemiBold,
-    fontSize: 14,
-    color: colors.textOnBrand,
-  },
+  hardErrorIcon: { fontSize: 32, color: colors.warning, marginBottom: spacing.md },
+  hardErrorTitle: { fontFamily: fonts.display, fontSize: 22, color: colors.textPrimary, textAlign: 'center' },
+  hardErrorMessage: { fontFamily: fonts.body, fontSize: 14, color: colors.textSecondary, textAlign: 'center', maxWidth: 280, lineHeight: 22 },
+  hardErrorButton: { marginTop: spacing.lg, backgroundColor: colors.brand, borderRadius: radii.pill, paddingVertical: 12, paddingHorizontal: 32 },
+  hardErrorButtonText: { fontFamily: fonts.bodySemiBold, fontSize: 14, color: colors.textOnBrand },
 
   // ── Empty state ──
   emptyState: {
@@ -592,43 +395,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingTop: 64,
     gap: spacing.sm,
-    // spans both columns since it's outside the masonry cols
     width: '100%',
   },
-  emptyIcon: {
-    fontSize: 32,
-    color: colors.brandLight,
-    marginBottom: spacing.md,
-  },
-  emptyTitle: {
-    fontFamily: fonts.display,
-    fontSize: 22,
-    color: colors.textPrimary,
-  },
-  emptySubtitle: {
-    fontFamily: fonts.body,
-    fontSize: 14,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    maxWidth: 240,
-  },
-  emptyButton: {
-    marginTop: spacing.lg,
-    backgroundColor: colors.brand,
-    borderRadius: radii.pill,
-    paddingVertical: 12,
-    paddingHorizontal: 28,
-  },
-  emptyButtonText: {
-    fontFamily: fonts.bodySemiBold,
-    fontSize: 14,
-    color: colors.textOnBrand,
-  },
+  emptyIcon: { fontSize: 32, color: colors.brandLight, marginBottom: spacing.md },
+  emptyTitle: { fontFamily: fonts.display, fontSize: 22, color: colors.textPrimary },
+  emptySubtitle: { fontFamily: fonts.body, fontSize: 14, color: colors.textSecondary, textAlign: 'center', maxWidth: 240 },
+  emptyButton: { marginTop: spacing.lg, backgroundColor: colors.brand, borderRadius: radii.pill, paddingVertical: 12, paddingHorizontal: 28 },
+  emptyButtonText: { fontFamily: fonts.bodySemiBold, fontSize: 14, color: colors.textOnBrand },
 
-  // ── Fog fade (pure RN — no native gradient module needed) ──
+  // ── Fog fade ──
   fogContainer: {
     position: 'absolute',
-    bottom: 86,              // just above the new 70px nav + 16px gap
+    bottom: 86,
     left: 0,
     right: 0,
     height: 100,
@@ -638,57 +416,5 @@ const styles = StyleSheet.create({
   fogLayer: {
     flex: 1,
     backgroundColor: colors.bgBase,
-  },
-
-  // ── Floating pill bottom nav ──
-  bottomNavWrapper: {
-    position: 'absolute',
-    bottom: 16,
-    left: 16,
-    right: 16,
-    zIndex: 50,
-  },
-  bottomNav: {
-    height: 70,              // taller to fit icon + label
-    borderRadius: 35,
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    paddingHorizontal: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(42, 31, 23, 0.08)',
-    shadowColor: '#2A1F17',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.14,
-    shadowRadius: 24,
-    elevation: 16,
-  },
-  navItem: {
-    flex: 1,
-    height: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-  },
-  navIconWrap: {
-    width: 40,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  navIconWrapActive: {
-    backgroundColor: colors.brandMuted,
-  },
-  navLabel: {
-    fontFamily: fonts.body,
-    fontSize: 10,
-    color: colors.textTertiary,
-    letterSpacing: 0.2,
-  },
-  navLabelCreate: {
-    color: colors.brand,
-    fontFamily: fonts.bodyMedium,
   },
 });

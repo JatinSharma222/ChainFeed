@@ -1,12 +1,7 @@
 // app/post/create.tsx
-// Create Post screen — stakes 0.001 SOL and writes content onchain.
-// Slides up as a modal from the feed FAB.
-//
-// Edge cases handled:
-//  - Insufficient SOL balance — checked BEFORE opening MWA, clear error shown
-//  - Error from previous attempt — cleared when user starts editing again
-//  - Whitespace-only content — Post button stays disabled
-//  - Balance check failure (RPC error) — gracefully falls through with a warning
+// Create Post — stakes 0.001 SOL and writes content onchain.
+// Title is optional. If provided, stored as "Title\n\nBody" in a single content field.
+// No Anchor changes needed — the title is a UI-only convention.
 
 import React, { useState, useCallback } from 'react';
 import {
@@ -29,65 +24,63 @@ import { useAppStore } from '../../store/useAppStore';
 import { getConnection } from '../../lib/anchor';
 import { colors, fonts, radii, spacing, shadows } from '../../constants/tokens';
 
-const MAX_LENGTH = 280;
+const MAX_TITLE_LENGTH = 80;   // title chars
+const MAX_BODY_LENGTH  = 196;  // leaves room for \n\n + title within 280 total
 
-// Minimum balance required to post:
-//   0.001 SOL stake + ~0.00089 SOL PDA rent + ~0.000005 SOL tx fee
-//   We round up to 0.002 SOL to give a comfortable margin.
-const MIN_BALANCE_LAMPORTS = 2_000_000; // 0.002 SOL
-const MIN_BALANCE_SOL = MIN_BALANCE_LAMPORTS / LAMPORTS_PER_SOL;
+// Minimum balance: 0.001 SOL stake + ~0.00089 SOL PDA rent + fee → round up to 0.002
+const MIN_BALANCE_LAMPORTS = 2_000_000;
+const MIN_BALANCE_SOL      = MIN_BALANCE_LAMPORTS / LAMPORTS_PER_SOL;
 
 export default function CreatePostScreen() {
-  const router = useRouter();
-  const [content, setContent] = useState('');
-  const [balanceError, setBalanceError] = useState<string | null>(null);
-  const [checkingBalance, setCheckingBalance] = useState(false);
-  const walletAddress = useAppStore((s) => s.walletAddress);
-
+  const router         = useRouter();
+  const walletAddress  = useAppStore((s) => s.walletAddress);
   const { createPost, loading, error: postError, clearError } = usePost();
 
-  const charsLeft = MAX_LENGTH - content.length;
-  const canPost = content.trim().length > 0 && content.length <= MAX_LENGTH && !!walletAddress;
+  const [title, setTitle]                 = useState('');
+  const [body, setBody]                   = useState('');
+  const [balanceError, setBalanceError]   = useState<string | null>(null);
+  const [checkingBalance, setCheckingBalance] = useState(false);
 
-  // Clear errors as soon as the user starts editing — avoids stale error from
-  // a previous failed attempt confusing them when they try again.
-  const handleContentChange = useCallback((text: string) => {
-    setContent(text);
+  // Total chars used — title + separator (if title exists) + body
+  const totalChars = title.trim()
+    ? title.length + 2 + body.length   // +2 for \n\n
+    : body.length;
+  const charsLeft = 280 - totalChars;
+  const canPost   = body.trim().length > 0 && totalChars <= 280 && !!walletAddress;
+
+  // Clear errors when user edits
+  const handleTitleChange = useCallback((text: string) => {
+    setTitle(text);
+    if (balanceError) setBalanceError(null);
+    if (postError) clearError?.();
+  }, [balanceError, postError, clearError]);
+
+  const handleBodyChange = useCallback((text: string) => {
+    setBody(text);
     if (balanceError) setBalanceError(null);
     if (postError) clearError?.();
   }, [balanceError, postError, clearError]);
 
   // ── Balance check ─────────────────────────────────────────────────────────
-  // Runs before opening MWA. If the user doesn't have enough SOL, we surface
-  // a clear message immediately instead of letting the tx fail inside the wallet.
   const checkBalance = useCallback(async (): Promise<boolean> => {
     if (!walletAddress) return false;
-
     setCheckingBalance(true);
     setBalanceError(null);
-
     try {
-      const conn = getConnection();
-      const pubkey = new PublicKey(walletAddress);
+      const conn    = getConnection();
+      const pubkey  = new PublicKey(walletAddress);
       const lamports = await conn.getBalance(pubkey, 'confirmed');
-
       if (lamports < MIN_BALANCE_LAMPORTS) {
         const hasSol = (lamports / LAMPORTS_PER_SOL).toFixed(4);
         setBalanceError(
-          `Insufficient balance. You need at least ${MIN_BALANCE_SOL} SOL to post ` +
-          `(stake + rent + fee). Your balance: ${hasSol} SOL.`
+          `Need at least ${MIN_BALANCE_SOL} SOL to post. Your balance: ${hasSol} SOL.`
         );
         return false;
       }
-
       return true;
-
-    } catch (err) {
-      // If the balance check itself fails (RPC error), log it but don't block
-      // the user — the tx will fail with a clear error if balance really is low.
-      console.warn('Balance check failed, proceeding anyway:', err);
+    } catch {
+      // RPC error — don't block the user, the tx will surface the real error
       return true;
-
     } finally {
       setCheckingBalance(false);
     }
@@ -97,13 +90,15 @@ export default function CreatePostScreen() {
   const handlePost = async () => {
     if (!canPost) return;
 
-    // Step 1: check balance before opening the wallet
     const hasEnough = await checkBalance();
     if (!hasEnough) return;
 
-    // Step 2: send the real transaction
-    const sig = await createPost(content);
+    // Combine title + body if title is present
+    const content = title.trim()
+      ? `${title.trim()}\n\n${body.trim()}`
+      : body.trim();
 
+    const sig = await createPost(content);
     if (sig) {
       Alert.alert(
         '✓ Posted Onchain',
@@ -111,12 +106,10 @@ export default function CreatePostScreen() {
         [{ text: 'OK', onPress: () => router.back() }]
       );
     }
-    // If sig is null, usePost already set its own error — displayed below
   };
 
-  // Combined error: balance error takes priority, then post tx error
-  const displayError = balanceError ?? postError ?? null;
-  const isLoading = loading || checkingBalance;
+  const displayError   = balanceError ?? postError ?? null;
+  const isLoading      = loading || checkingBalance;
 
   return (
     <SafeAreaView style={styles.screen} edges={['top']}>
@@ -153,6 +146,7 @@ export default function CreatePostScreen() {
         </View>
 
         <ScrollView style={styles.body} keyboardShouldPersistTaps="handled">
+
           {/* ── Stake notice banner ── */}
           <View style={styles.stakeBanner}>
             <Text style={styles.stakeIcon}>⚡</Text>
@@ -162,12 +156,10 @@ export default function CreatePostScreen() {
             </View>
           </View>
 
-          {/* ── Error banner — balance error or tx error ── */}
+          {/* ── Error banner ── */}
           {displayError && (
             <View style={[
               styles.errorBanner,
-              // Balance errors get a slightly different treatment — they're
-              // preventive, not a failure, so use warning colors not danger
               balanceError ? styles.errorBannerWarning : styles.errorBannerDanger,
             ]}>
               <Text style={[
@@ -188,31 +180,45 @@ export default function CreatePostScreen() {
             </View>
           )}
 
-          {/* ── Text input ── */}
+          {/* ── Title input (optional) ── */}
+          <View style={styles.titleContainer}>
+            <TextInput
+              style={styles.titleInput}
+              placeholder="Title (optional)"
+              placeholderTextColor={colors.textTertiary}
+              value={title}
+              onChangeText={handleTitleChange}
+              maxLength={MAX_TITLE_LENGTH}
+              editable={!isLoading}
+              returnKeyType="next"
+              blurOnSubmit={false}
+            />
+            {/* Divider between title and body */}
+            <View style={styles.titleDivider} />
+          </View>
+
+          {/* ── Body input ── */}
           <View style={styles.inputContainer}>
             <TextInput
               style={styles.input}
               placeholder="What's happening onchain?"
               placeholderTextColor={colors.textTertiary}
               multiline
-              maxLength={MAX_LENGTH}
-              value={content}
-              onChangeText={handleContentChange}
+              value={body}
+              onChangeText={handleBodyChange}
               editable={!isLoading}
-              autoFocus
+              autoFocus={!title}
               textAlignVertical="top"
             />
           </View>
 
           {/* ── Char counter ── */}
           <View style={styles.counterRow}>
-            <Text
-              style={[
-                styles.counter,
-                charsLeft <= 20 && styles.counterWarning,
-                charsLeft < 0 && styles.counterDanger,
-              ]}
-            >
+            <Text style={[
+              styles.counter,
+              charsLeft <= 20 && styles.counterWarning,
+              charsLeft < 0  && styles.counterDanger,
+            ]}>
               {charsLeft}
             </Text>
           </View>
@@ -228,6 +234,7 @@ export default function CreatePostScreen() {
               <Text style={styles.costValue}>~0.000005 SOL</Text>
             </View>
           </View>
+
         </ScrollView>
 
         {/* ── Full-screen loading overlay ── */}
@@ -257,7 +264,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bgBase,
   },
 
-  // ── Header ────────────────────────────────────────────────────────────────
+  // ── Header ──
   header: {
     height: 56,
     flexDirection: 'row',
@@ -291,25 +298,21 @@ const styles = StyleSheet.create({
     minWidth: 60,
     alignItems: 'center',
   },
-  postButtonDisabled: {
-    opacity: 0.4,
-  },
+  postButtonDisabled: { opacity: 0.4 },
   postButtonText: {
     fontFamily: fonts.bodySemiBold,
     fontSize: 14,
     color: colors.textOnBrand,
   },
-  postButtonTextDisabled: {
-    color: colors.textOnBrand,
-  },
+  postButtonTextDisabled: { color: colors.textOnBrand },
 
-  // ── Body ──────────────────────────────────────────────────────────────────
+  // ── Body ──
   body: {
     flex: 1,
     paddingHorizontal: spacing.lg,
   },
 
-  // ── Stake banner ──────────────────────────────────────────────────────────
+  // ── Stake banner ──
   stakeBanner: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -322,52 +325,26 @@ const styles = StyleSheet.create({
     marginTop: spacing.lg,
     marginBottom: spacing.lg,
   },
-  stakeIcon: {
-    fontSize: 14,
-    color: colors.warning,
-    marginTop: 1,
-  },
-  stakeTextBlock: {
-    flex: 1,
-  },
-  stakeLine1: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 13,
-    color: colors.textPrimary,
-  },
-  stakeLine2: {
-    fontFamily: fonts.body,
-    fontSize: 12,
-    color: colors.textSecondary,
-    marginTop: 2,
-  },
+  stakeIcon: { fontSize: 14, color: colors.warning, marginTop: 1 },
+  stakeTextBlock: { flex: 1 },
+  stakeLine1: { fontFamily: fonts.bodyMedium, fontSize: 13, color: colors.textPrimary },
+  stakeLine2: { fontFamily: fonts.body, fontSize: 12, color: colors.textSecondary, marginTop: 2 },
 
-  // ── Error banners ─────────────────────────────────────────────────────────
-  // Two variants: warning (balance too low — preventive) and danger (tx failed)
+  // ── Error banners ──
   errorBanner: {
     borderRadius: radii.sm,
     padding: spacing.md,
     marginBottom: spacing.md,
   },
   errorBannerWarning: {
-    backgroundColor: '#FFF7ED', // warm amber tint — matches --warning spirit
+    backgroundColor: '#FFF7ED',
     borderLeftWidth: 2,
     borderLeftColor: colors.warning,
   },
-  errorBannerDanger: {
-    backgroundColor: colors.dangerBg,
-  },
-  errorText: {
-    fontFamily: fonts.body,
-    fontSize: 13,
-    lineHeight: 20,
-  },
-  errorTextWarning: {
-    color: colors.warning,
-  },
-  errorTextDanger: {
-    color: colors.danger,
-  },
+  errorBannerDanger: { backgroundColor: colors.dangerBg },
+  errorText: { fontFamily: fonts.body, fontSize: 13, lineHeight: 20 },
+  errorTextWarning: { color: colors.warning },
+  errorTextDanger:  { color: colors.danger },
 
   walletWarning: {
     backgroundColor: colors.bgSunken,
@@ -375,65 +352,54 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     marginBottom: spacing.md,
   },
-  walletWarningText: {
-    fontFamily: fonts.body,
-    fontSize: 13,
-    color: colors.textSecondary,
+  walletWarningText: { fontFamily: fonts.body, fontSize: 13, color: colors.textSecondary },
+
+  // ── Title input ──
+  titleContainer: {
+    marginBottom: 4,
+  },
+  titleInput: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 18,
+    color: colors.textPrimary,
+    paddingVertical: spacing.sm,
+    paddingTop: 0,
+  },
+  titleDivider: {
+    height: 1,
+    backgroundColor: 'rgba(42, 31, 23, 0.07)',
+    marginBottom: spacing.sm,
   },
 
-  // ── Text input ────────────────────────────────────────────────────────────
-  inputContainer: {
-    minHeight: 160,
-  },
+  // ── Body input ──
+  inputContainer: { minHeight: 140 },
   input: {
     fontFamily: fonts.body,
-    fontSize: 17,
-    lineHeight: 17 * 1.6,
+    fontSize: 16,
+    lineHeight: 16 * 1.6,
     color: colors.textPrimary,
-    minHeight: 160,
+    minHeight: 140,
     paddingTop: 0,
   },
 
-  // ── Char counter ──────────────────────────────────────────────────────────
-  counterRow: {
-    alignItems: 'flex-end',
-    paddingBottom: spacing.md,
-  },
-  counter: {
-    fontFamily: fonts.mono,
-    fontSize: 13,
-    color: colors.textTertiary,
-  },
-  counterWarning: {
-    color: colors.warning,
-  },
-  counterDanger: {
-    color: colors.danger,
-  },
+  // ── Char counter ──
+  counterRow: { alignItems: 'flex-end', paddingBottom: spacing.md },
+  counter: { fontFamily: fonts.mono, fontSize: 13, color: colors.textTertiary },
+  counterWarning: { color: colors.warning },
+  counterDanger:  { color: colors.danger },
 
-  // ── Cost breakdown ────────────────────────────────────────────────────────
+  // ── Cost breakdown ──
   costBreakdown: {
     gap: spacing.sm,
     paddingVertical: spacing.lg,
     borderTopWidth: 1,
     borderTopColor: 'rgba(42, 31, 23, 0.06)',
   },
-  costRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  costLabel: {
-    fontFamily: fonts.body,
-    fontSize: 12,
-    color: colors.textTertiary,
-  },
-  costValue: {
-    fontFamily: fonts.mono,
-    fontSize: 12,
-    color: colors.textSecondary,
-  },
+  costRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  costLabel: { fontFamily: fonts.body, fontSize: 12, color: colors.textTertiary },
+  costValue: { fontFamily: fonts.mono, fontSize: 12, color: colors.textSecondary },
 
-  // ── Loading overlay ───────────────────────────────────────────────────────
+  // ── Loading overlay ──
   loadingOverlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(42, 31, 23, 0.45)',
@@ -449,14 +415,6 @@ const styles = StyleSheet.create({
     ...shadows.floating,
     minWidth: 220,
   },
-  loadingTitle: {
-    fontFamily: fonts.display,
-    fontSize: 20,
-    color: colors.textPrimary,
-  },
-  loadingSubtitle: {
-    fontFamily: fonts.body,
-    fontSize: 13,
-    color: colors.textSecondary,
-  },
+  loadingTitle: { fontFamily: fonts.display, fontSize: 20, color: colors.textPrimary },
+  loadingSubtitle: { fontFamily: fonts.body, fontSize: 13, color: colors.textSecondary },
 });

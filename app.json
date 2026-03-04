@@ -4,22 +4,22 @@
     "slug": "ChainFeed",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/images/logo-without-text.png",
     "userInterfaceStyle": "light",
     "newArchEnabled": false,
     "scheme": "chainfeed",
     "splash": {
-      "image": "./assets/splash-icon.png",
+      "image": "./assets/images/logo-with-text.png",
       "resizeMode": "contain",
-      "backgroundColor": "#FAF8F5"
+      "backgroundColor": "#1C1712"
     },
     "ios": {
       "supportsTablet": true
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#FAF8F5"
+        "foregroundImage": "./assets/images/logo-without-text.png",
+        "backgroundColor": "#C8775A"
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
@@ -49,7 +49,7 @@
     },
     "web": {
       "bundler": "metro",
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/images/logo-without-text.png"
     },
     "plugins": [
       "expo-router",

@@ -1,7 +1,6 @@
 // app/landing.tsx
 // Landing screen — shown to users who haven't connected a wallet.
 // First thing they see when opening ChainFeed for the first time.
-// Design: dark warm background, node animation, logo, 3 feature rows, CTA.
 
 import React, { useRef, useEffect } from 'react';
 import {
@@ -18,9 +17,9 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { NodeBackground } from '@/components/NodeBackground';
-import { colors, fonts, spacing, radii } from '@/constants/tokens';
+import { colors, fonts, spacing } from '@/constants/tokens';
 
-// Dark theme values — inlined because colors.dark may not exist in all token setups
+// Dark theme values — inlined because tokens.ts has no dark mode object
 const DARK = {
   bgBase:        '#1C1712',
   textPrimary:   '#F0E8DF',
@@ -52,12 +51,12 @@ const FEATURES = [
 export default function LandingScreen() {
   const router = useRouter();
 
-  // Staggered fade-in for each element
-  const logoAnim    = useRef(new Animated.Value(0)).current;
+  // Staggered fade-in for each section
+  const logoAnim     = useRef(new Animated.Value(0)).current;
   const featuresAnim = useRef(new Animated.Value(0)).current;
-  const ctaAnim     = useRef(new Animated.Value(0)).current;
+  const ctaAnim      = useRef(new Animated.Value(0)).current;
 
-  // Logo pulse glow (matches the HTML preview)
+  // Logo pulse glow
   const glowAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -102,10 +101,6 @@ export default function LandingScreen() {
     ).start();
   }, []);
 
-  const handleGetStarted = () => {
-    router.push('/connect');
-  };
-
   // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
@@ -114,9 +109,6 @@ export default function LandingScreen() {
 
       {/* Animated node network behind everything */}
       <NodeBackground mode="dark" />
-
-      {/* Warm radial vignette — edges darker than center */}
-      <View style={styles.vignette} pointerEvents="none" />
 
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
         <ScrollView
@@ -159,7 +151,7 @@ export default function LandingScreen() {
               ]}
             />
 
-            {/* 3D logo stack: dark base shadow → logo → white highlight rim */}
+            {/* Logo mark with 3D effect */}
             <Animated.View
               style={[
                 styles.logoMark,
@@ -171,17 +163,12 @@ export default function LandingScreen() {
                 },
               ]}
             >
-              {/* Dark base layer — gives depth below the button */}
               <View style={styles.logoShadowBase} />
-
-              {/* The logo image */}
               <Image
                 source={require('../assets/images/logo-with-text.png')}
                 style={styles.logoImage}
                 resizeMode="cover"
               />
-
-              {/* Top-left highlight — simulates light hitting a raised surface */}
               <View style={styles.logoHighlight} pointerEvents="none" />
             </Animated.View>
 
@@ -203,15 +190,13 @@ export default function LandingScreen() {
               },
             ]}
           >
-            {/* Divider */}
             <View style={styles.divider} />
-
             {FEATURES.map((f, i) => (
               <FeatureRow key={i} icon={f.icon} title={f.title} desc={f.desc} />
             ))}
           </Animated.View>
 
-          {/* ── CTA buttons ── */}
+          {/* ── CTA ── */}
           <Animated.View
             style={[
               styles.ctaSection,
@@ -228,19 +213,11 @@ export default function LandingScreen() {
           >
             <SpringButton
               label="Get Started"
-              onPress={handleGetStarted}
+              onPress={() => router.push('/connect')}
               style={styles.primaryBtn}
               textStyle={styles.primaryBtnText}
               wrapperStyle={{ alignSelf: 'stretch' }}
             />
-
-            <TouchableOpacity
-              style={styles.ghostBtn}
-              onPress={() => router.replace('/')}
-              activeOpacity={0.6}
-            >
-              <Text style={styles.ghostBtnText}>Already connected  →</Text>
-            </TouchableOpacity>
           </Animated.View>
 
         </ScrollView>
@@ -251,15 +228,7 @@ export default function LandingScreen() {
 
 // ─── Feature Row ──────────────────────────────────────────────────────────────
 
-function FeatureRow({
-  icon,
-  title,
-  desc,
-}: {
-  icon: string;
-  title: string;
-  desc: string;
-}) {
+function FeatureRow({ icon, title, desc }: { icon: string; title: string; desc: string }) {
   return (
     <View style={featureStyles.row}>
       <View style={featureStyles.iconWrap}>
@@ -314,7 +283,6 @@ const featureStyles = StyleSheet.create({
 });
 
 // ─── Spring Button ────────────────────────────────────────────────────────────
-// Tactile spring press animation — scales down then overshoots slightly.
 
 function SpringButton({
   label,
@@ -341,7 +309,6 @@ function SpringButton({
   };
 
   const handlePressOut = () => {
-    // Spring: compress → overshoot → settle
     Animated.sequence([
       Animated.timing(scale, {
         toValue: 1.03,
@@ -380,20 +347,9 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: DARK.bgBase,
   },
-
-  // Warm radial vignette — simulated with nested views
-  vignette: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'transparent',
-    // React Native doesn't support radial gradients without expo-linear-gradient.
-    // We simulate it with a semi-transparent dark overlay at edges only.
-    // For a true vignette, use expo-linear-gradient RadialGradient.
-  },
-
   safeArea: {
     flex: 1,
   },
-
   scroll: {
     flexGrow: 1,
     paddingHorizontal: spacing.xl,
@@ -406,31 +362,24 @@ const styles = StyleSheet.create({
     paddingTop: spacing.xl3,
     paddingBottom: spacing.xl,
   },
-
-  // Outer breathing glow ring — sits behind logoMark
   logoGlowRing: {
     position: 'absolute',
-    width: 164,            // logoMark size (140) + 24px halo
+    width: 164,
     height: 164,
     borderRadius: 82,
     backgroundColor: colors.brand,
   },
-
-  // Circular logo container — layered 3D effect
   logoMark: {
     width: 140,
     height: 140,
     borderRadius: 70,
     overflow: 'hidden',
     marginBottom: spacing.xl,
-    // Primary brand-colored shadow — lifted and offset top-left
     shadowColor: colors.brand,
     shadowOffset: { width: -4, height: 12 },
     shadowRadius: 32,
     elevation: 20,
   },
-
-  // Dark base layer behind logo — deepens the 3D base shadow on Android
   logoShadowBase: {
     position: 'absolute',
     width: 140,
@@ -441,16 +390,12 @@ const styles = StyleSheet.create({
     left: 3,
     zIndex: 0,
   },
-
-  // The logo image fills the circle exactly
   logoImage: {
     width: 140,
     height: 140,
     borderRadius: 70,
     zIndex: 1,
   },
-
-  // Top-left highlight arc — simulates convex surface catching light
   logoHighlight: {
     position: 'absolute',
     top: 6,
@@ -460,13 +405,11 @@ const styles = StyleSheet.create({
     borderRadius: 30,
     backgroundColor: 'rgba(255, 255, 255, 0.18)',
     zIndex: 2,
-    // Feathered edge via shadow on itself
     shadowColor: '#ffffff',
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.4,
     shadowRadius: 12,
   },
-
   tagline: {
     fontFamily: fonts.body,
     fontSize: 11,
@@ -480,7 +423,6 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingTop: spacing.md,
   },
-
   divider: {
     height: 1,
     backgroundColor: 'rgba(200, 119, 90, 0.2)',
@@ -493,7 +435,6 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     alignItems: 'center',
   },
-
   primaryBtn: {
     width: '100%',
     height: 54,
@@ -513,14 +454,5 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: colors.textOnBrand,
     letterSpacing: 0.2,
-  },
-
-  ghostBtn: {
-    paddingVertical: spacing.sm,
-  },
-  ghostBtnText: {
-    fontFamily: fonts.body,
-    fontSize: 13,
-    color: DARK.textSecondary,
   },
 });

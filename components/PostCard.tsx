@@ -1,16 +1,12 @@
 // components/PostCard.tsx
-// The core feed card. Shows post content, author, timestamp, tip button, report button.
-// Matches the design system in DESIGN.md exactly.
+// The core feed card. Shows post title + content preview, with tap-to-expand.
+//
+// Title convention (no Anchor changes needed):
+//   Content stored as "Title\n\nBody text here"
+//   If no \n\n separator → treated as body only (backwards compatible)
 //
 // Props:
-//   compact  — true when rendered inside masonry columns (~175px wide).
-//              Reduces padding, font sizes, and collapses the action row vertically.
-//
-// Edge cases handled:
-//  - Future timestamps (negative diff from device clock skew) → shows "just now"
-//  - Empty content string on a non-removed post → shows a placeholder
-//  - Very short wallet address (< 8 chars) → shortAddress guard
-//  - Post with whitespace-only content → treated same as empty
+//   compact — true when rendered inside masonry columns (~175px wide)
 
 import React, { useState } from 'react';
 import {
@@ -63,6 +59,21 @@ function hasVisibleContent(text: string): boolean {
   return text.trim().length > 0;
 }
 
+/**
+ * Parses "Title\n\nBody" format.
+ * If no \n\n found → { title: null, body: raw }
+ * Backwards compatible with all existing posts.
+ */
+function parseContent(raw: string): { title: string | null; body: string } {
+  const sep = raw.indexOf('\n\n');
+  if (sep === -1) return { title: null, body: raw };
+  const title = raw.slice(0, sep).trim();
+  const body  = raw.slice(sep + 2).trim();
+  // If title is empty after trimming, treat whole thing as body
+  if (!title) return { title: null, body: raw };
+  return { title, body };
+}
+
 const APP_IDENTITY = {
   name: 'ChainFeed',
   uri: 'https://chainfeed.app',
@@ -75,7 +86,6 @@ interface PostCardProps {
   post: PostAccount;
   currentWallet?: string | null;
   onRefresh?: () => void;
-  /** Pass true when inside masonry columns — tightens layout to fit ~175px width */
   compact?: boolean;
 }
 
@@ -85,34 +95,81 @@ export default function PostCard({
   onRefresh,
   compact = false,
 }: PostCardProps) {
-  const router     = useRouter();
-  const isOwnPost  = currentWallet === post.author;
+  const router    = useRouter();
+  const isOwnPost = currentWallet === post.author;
+
+  // Controls whether the full body is shown (tap to expand)
+  const [expanded, setExpanded] = useState(false);
 
   const navigateToProfile = () => router.push(`/profile/${post.author}`);
 
-  const renderContent = () => {
+  const { title, body } = parseContent(post.content);
+
+  // ── Content renderer ───────────────────────────────────────────────────────
+
+  const renderContent = (isCompact: boolean) => {
     if (post.isRemoved) {
       return (
-        <Text style={compact ? cStyles.removedText : styles.removedText}>
+        <Text style={isCompact ? cStyles.removedText : styles.removedText}>
           Removed by community
         </Text>
       );
     }
+
     if (!hasVisibleContent(post.content)) {
       return (
-        <Text style={compact ? cStyles.emptyText : styles.emptyContentText}>
+        <Text style={isCompact ? cStyles.emptyText : styles.emptyContentText}>
           [No content]
         </Text>
       );
     }
+
+    if (isCompact) {
+      return (
+        <View>
+          {/* Title — bold, 1 line max */}
+          {title ? (
+            <Text style={cStyles.title} numberOfLines={1}>{title}</Text>
+          ) : null}
+
+          {/* Body — 2 lines in compact, expands on tap */}
+          <Text
+            style={cStyles.content}
+            numberOfLines={expanded ? undefined : 2}
+          >
+            {body || post.content}
+          </Text>
+
+          {/* "Read more" / "Show less" — only if body is long enough to truncate */}
+          {(body || post.content).length > 80 && (
+            <TouchableOpacity
+              onPress={() => setExpanded(!expanded)}
+              hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+            >
+              <Text style={cStyles.readMore}>
+                {expanded ? 'Show less' : 'Read more'}
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      );
+    }
+
+    // Full layout
     return (
-      <Text style={compact ? cStyles.content : styles.content}>
-        {post.content}
-      </Text>
+      <View>
+        {/* Title */}
+        {title ? (
+          <Text style={styles.title}>{title}</Text>
+        ) : null}
+
+        {/* Body — always fully shown in full layout */}
+        <Text style={styles.content}>{body || post.content}</Text>
+      </View>
     );
   };
 
-  // ── Compact layout (masonry columns) ───────────────────────────────────────
+  // ── Compact layout ─────────────────────────────────────────────────────────
   if (compact) {
     return (
       <TouchableOpacity
@@ -122,9 +179,9 @@ export default function PostCard({
           isOwnPost && cStyles.cardOwn,
         ]}
         activeOpacity={0.95}
-        onPress={() => {}}
+        onPress={() => setExpanded(!expanded)}
       >
-        {/* Author row — avatar + address on one line, timestamp below */}
+        {/* Author row */}
         <View style={cStyles.authorRow}>
           <TouchableOpacity onPress={navigateToProfile}>
             <View style={[cStyles.avatar, isOwnPost && cStyles.avatarOwn]}>
@@ -137,7 +194,6 @@ export default function PostCard({
             </Text>
             <View style={cStyles.timestampRow}>
               <Text style={cStyles.timestamp}>{timeAgo(post.timestamp)}</Text>
-              {/* Spam badge inline with timestamp to avoid layout shift */}
               {post.spamCount > 0 && !post.isRemoved && (
                 <Text style={cStyles.spamInline}> · {post.spamCount}/3 ⚑</Text>
               )}
@@ -145,15 +201,14 @@ export default function PostCard({
           </View>
         </View>
 
-        {/* Content */}
-        {renderContent()}
+        {/* Content with title + truncation */}
+        {renderContent(true)}
 
         {/* Divider */}
         <View style={cStyles.divider} />
 
-        {/* Action row — vertical stack in compact mode to avoid overflow */}
+        {/* Action row */}
         <View style={cStyles.actionRow}>
-          {/* SOL amount — tips if received, otherwise stake */}
           {post.tipsReceived > 0 ? (
             <View style={cStyles.solRow}>
               <Text style={cStyles.solGlyph}>◈</Text>
@@ -168,7 +223,6 @@ export default function PostCard({
             </View>
           )}
 
-          {/* Buttons row */}
           {!isOwnPost && !post.isRemoved && (
             <View style={cStyles.btnRow}>
               <TipButton
@@ -186,7 +240,6 @@ export default function PostCard({
             </View>
           )}
 
-          {/* Own post — show tips earned */}
           {isOwnPost && post.tipsReceived > 0 && (
             <View style={cStyles.solRow}>
               <Text style={cStyles.solGlyph}>◈</Text>
@@ -200,7 +253,7 @@ export default function PostCard({
     );
   }
 
-  // ── Full layout (single-column list, profile screen, etc.) ─────────────────
+  // ── Full layout ─────────────────────────────────────────────────────────────
   return (
     <TouchableOpacity
       style={[
@@ -232,7 +285,7 @@ export default function PostCard({
         )}
       </View>
 
-      {renderContent()}
+      {renderContent(false)}
 
       <View style={styles.divider} />
 
@@ -364,13 +417,13 @@ function ReportIconButton({
   );
 }
 
-// ─── Compact styles (~175px column width) ─────────────────────────────────────
+// ─── Compact styles ───────────────────────────────────────────────────────────
 
 const cStyles = StyleSheet.create({
   card: {
     backgroundColor: colors.bgSurface,
     borderRadius: radii.md,
-    padding: 10,             // tighter than full (16px)
+    padding: 10,
     ...shadows.card,
     borderWidth: 1,
     borderColor: 'rgba(42, 31, 23, 0.05)',
@@ -381,7 +434,6 @@ const cStyles = StyleSheet.create({
     borderLeftColor: colors.brand,
   },
 
-  // Author row: avatar left, address+time right — strict single line each
   authorRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -408,11 +460,11 @@ const cStyles = StyleSheet.create({
   },
   authorMeta: {
     flex: 1,
-    minWidth: 0,             // allows text truncation inside flex child
+    minWidth: 0,
   },
   address: {
     fontFamily: fonts.mono,
-    fontSize: 10.5,          // small enough to fit the column without wrapping
+    fontSize: 10.5,
     color: colors.textPrimary,
     letterSpacing: 0,
   },
@@ -431,13 +483,28 @@ const cStyles = StyleSheet.create({
     color: colors.danger,
   },
 
-  // Content
+  // Title — compact
+  title: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 12,
+    color: colors.textPrimary,
+    marginBottom: 3,
+    letterSpacing: 0.1,
+  },
+
+  // Body — compact, 2 lines by default
   content: {
     fontFamily: fonts.body,
-    fontSize: 13,            // 2px smaller than full (15px)
+    fontSize: 13,
     lineHeight: 13 * 1.6,
     color: colors.textPrimary,
-    marginBottom: 8,
+    marginBottom: 4,
+  },
+  readMore: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 11,
+    color: colors.brand,
+    marginBottom: 6,
   },
   removedText: {
     fontFamily: fonts.body,
@@ -460,19 +527,13 @@ const cStyles = StyleSheet.create({
     marginBottom: 8,
   },
 
-  // Action area — vertical stack so nothing overflows horizontally
-  actionRow: {
-    gap: 6,
-  },
+  actionRow: { gap: 6 },
   solRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
   },
-  solGlyph: {
-    fontSize: 10,
-    color: colors.textTertiary,
-  },
+  solGlyph: { fontSize: 10, color: colors.textTertiary },
   solAmount: {
     fontFamily: fonts.mono,
     fontSize: 10,
@@ -490,7 +551,7 @@ const cStyles = StyleSheet.create({
   },
 });
 
-// ─── Full styles (single-column, profile, etc.) ───────────────────────────────
+// ─── Full styles ──────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
   card: {
@@ -530,9 +591,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: colors.brand,
   },
-  authorMeta: {
-    flex: 1,
-  },
+  authorMeta: { flex: 1 },
   address: {
     fontFamily: fonts.mono,
     fontSize: 13,
@@ -557,6 +616,16 @@ const styles = StyleSheet.create({
     color: colors.danger,
   },
 
+  // Title — full layout
+  title: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 16,
+    color: colors.textPrimary,
+    marginBottom: spacing.xs,
+    letterSpacing: 0.1,
+  },
+
+  // Body — full layout, always fully visible
   content: {
     fontFamily: fonts.body,
     fontSize: 15,
@@ -595,10 +664,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
   },
-  solDiamond: {
-    fontSize: 12,
-    color: colors.textTertiary,
-  },
+  solDiamond: { fontSize: 12, color: colors.textTertiary },
   stakeAmount: {
     fontFamily: fonts.mono,
     fontSize: 12,
@@ -619,7 +685,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.brand,
   },
-
   reportBtn: {
     width: 30,
     height: 30,
@@ -627,14 +692,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: radii.sm,
   },
-  reportBtnActive: {
-    backgroundColor: colors.dangerBg,
-  },
-  reportIcon: {
-    fontSize: 14,
-    color: colors.textTertiary,
-  },
-  reportIconActive: {
-    color: colors.danger,
-  },
+  reportBtnActive: { backgroundColor: colors.dangerBg },
+  reportIcon: { fontSize: 14, color: colors.textTertiary },
+  reportIconActive: { color: colors.danger },
 });
