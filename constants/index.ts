@@ -1,11 +1,12 @@
 // constants/index.ts
 // Central config — update HELIUS_RPC_URL with your real API key from helius.dev
 
-export const HELIUS_RPC_URL =
-  'https://devnet.helius-rpc.com/?api-key=5fbc3e71-bb70-4928-9441-079359bd45fd'; // ← paste your Helius key
+export const HELIUS_RPC_URL = 
+  `https://devnet.helius-rpc.com/?api-key=${process.env.EXPO_PUBLIC_HELIUS_API_KEY}`;
+
 
 export const PROGRAM_ID = 'A9daPf2n1AxdRVx86TEVMAJCcvtPzqEnnMNBe23TXbwi';
-export const TREASURY_WALLET = 'D2Lf1YPGLDLKBpm6h5tWGYmkxVs7ArDLudGqCzDrxaeR'; // ✅ from context
+export const TREASURY_WALLET = 'D2Lf1YPGLDLKBpm6h5tWGYmkxVs7ArDLudGqCzDrxaeR'; 
 
 export const STAKE_AMOUNT_LAMPORTS = 1_000_000; // 0.001 SOL
 export const SPAM_THRESHOLD = 3;

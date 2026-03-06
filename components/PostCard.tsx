@@ -14,7 +14,7 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  Alert,
+  Modal,
   ActivityIndicator,
 } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -332,31 +332,21 @@ function ReportIconButton({
   spamCount,
   onReportSuccess,
 }: ReportIconProps) {
-  const [loading, setLoading]   = useState(false);
-  const [reported, setReported] = useState(false);
+  const [loading, setLoading]         = useState(false);
+  const [reported, setReported]       = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [showSuccess, setShowSuccess] = useState(false);
+  const [showError, setShowError]     = useState<string | null>(null);
   const walletAddress = useAppStore((s) => s.walletAddress);
 
   const handlePress = () => {
-    if (!walletAddress) {
-      Alert.alert('Connect your wallet to report posts');
-      return;
-    }
-    if (reported) {
-      Alert.alert('Already Reported', 'You have already reported this post.');
-      return;
-    }
-    Alert.alert(
-      'Report as Spam?',
-      `At 3 reports, the author's 0.001 SOL stake is slashed.\nCurrent: ${spamCount}/3`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Report', style: 'destructive', onPress: submitReport },
-      ]
-    );
+    if (!walletAddress || reported) return;
+    setShowConfirm(true);
   };
 
   const submitReport = async () => {
     if (!walletAddress) return;
+    setShowConfirm(false);
     setLoading(true);
     try {
       const reporterKey = new PublicKey(walletAddress);
@@ -380,9 +370,9 @@ function ReportIconButton({
 
       setReported(true);
       onReportSuccess?.();
-      Alert.alert('Reported', 'Post reported successfully.');
+      setShowSuccess(true);
     } catch (err) {
-      Alert.alert('Report Failed', err instanceof Error ? err.message : 'Unknown error');
+      setShowError(err instanceof Error ? err.message : 'Unknown error');
     } finally {
       setLoading(false);
     }
@@ -393,14 +383,115 @@ function ReportIconButton({
   }
 
   return (
-    <TouchableOpacity
-      style={[styles.reportBtn, reported && styles.reportBtnActive]}
-      onPress={handlePress}
-      activeOpacity={0.7}
-      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-    >
-      <Text style={[styles.reportIcon, reported && styles.reportIconActive]}>⚑</Text>
-    </TouchableOpacity>
+    <>
+      <TouchableOpacity
+        style={[styles.reportBtn, reported && styles.reportBtnActive]}
+        onPress={handlePress}
+        activeOpacity={0.7}
+        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+      >
+        <Text style={[styles.reportIcon, reported && styles.reportIconActive]}>⚑</Text>
+      </TouchableOpacity>
+
+      {/* ── Confirm report modal ── */}
+      <Modal visible={showConfirm} transparent animationType="fade"
+        onRequestClose={() => setShowConfirm(false)}>
+        <View style={reportStyles.scrim}>
+          <View style={reportStyles.card}>
+            {/* Warning icon */}
+            <View style={reportStyles.iconWrap}>
+              <Text style={reportStyles.iconText}>⚑</Text>
+            </View>
+
+            <Text style={reportStyles.title}>Report as Spam?</Text>
+            <Text style={reportStyles.body}>
+              At 3 reports, the author's{' '}
+              <Text style={reportStyles.bodyBold}>0.001 SOL stake is slashed</Text>
+              {' '}to the treasury.
+            </Text>
+
+            {/* Spam count indicator */}
+            <View style={reportStyles.countRow}>
+              {[0, 1, 2].map((i) => (
+                <View
+                  key={i}
+                  style={[
+                    reportStyles.countDot,
+                    i < spamCount && reportStyles.countDotFilled,
+                  ]}
+                />
+              ))}
+              <Text style={reportStyles.countLabel}>{spamCount}/3 reports</Text>
+            </View>
+
+            {/* Buttons */}
+            <View style={reportStyles.btnRow}>
+              <TouchableOpacity
+                style={reportStyles.cancelBtn}
+                onPress={() => setShowConfirm(false)}
+                activeOpacity={0.7}
+              >
+                <Text style={reportStyles.cancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={reportStyles.reportConfirmBtn}
+                onPress={submitReport}
+                activeOpacity={0.8}
+              >
+                <Text style={reportStyles.reportConfirmText}>Report</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── Success modal ── */}
+      <Modal visible={showSuccess} transparent animationType="fade"
+        onRequestClose={() => setShowSuccess(false)}>
+        <View style={reportStyles.scrim}>
+          <View style={reportStyles.card}>
+            <View style={reportStyles.successIconWrap}>
+              <Text style={reportStyles.successIconText}>✓</Text>
+            </View>
+            <Text style={reportStyles.title}>Reported</Text>
+            <Text style={reportStyles.body}>
+              Post reported successfully.{'\n'}
+              {spamCount + 1 >= 3
+                ? 'The stake has been slashed.'
+                : `${spamCount + 1}/3 reports — stake slashed at 3.`}
+            </Text>
+            <TouchableOpacity
+              style={reportStyles.okBtn}
+              onPress={() => setShowSuccess(false)}
+              activeOpacity={0.8}
+            >
+              <Text style={reportStyles.okText}>OK</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── Error modal ── */}
+      <Modal visible={!!showError} transparent animationType="fade"
+        onRequestClose={() => setShowError(null)}>
+        <View style={reportStyles.scrim}>
+          <View style={reportStyles.card}>
+            <View style={reportStyles.errorIconWrap}>
+              <Text style={reportStyles.errorIconText}>✕</Text>
+            </View>
+            <Text style={reportStyles.title}>Report Failed</Text>
+            <Text style={reportStyles.body}>{showError}</Text>
+            <TouchableOpacity
+              style={reportStyles.okBtn}
+              onPress={() => setShowError(null)}
+              activeOpacity={0.8}
+            >
+              <Text style={reportStyles.okText}>OK</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+    </>
   );
 }
 
@@ -684,4 +775,172 @@ const styles = StyleSheet.create({
   reportBtnActive: { backgroundColor: colors.dangerBg },
   reportIcon: { fontSize: 14, color: colors.textTertiary },
   reportIconActive: { color: colors.danger },
+});
+
+// ─── Report modal styles ──────────────────────────────────────────────────────
+
+const reportStyles = StyleSheet.create({
+  scrim: {
+    flex: 1,
+    backgroundColor: 'rgba(42, 31, 23, 0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xl2,
+  },
+  card: {
+    width: '100%',
+    backgroundColor: colors.bgElevated,
+    borderRadius: radii.lg,
+    padding: spacing.xl2,
+    alignItems: 'center',
+    gap: spacing.md,
+    ...shadows.floating,
+  },
+
+  // ── Warning icon (confirm) ──
+  iconWrap: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: colors.dangerBg,
+    borderWidth: 1.5,
+    borderColor: colors.danger,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  iconText: {
+    fontSize: 20,
+    color: colors.danger,
+    fontFamily: fonts.bodySemiBold,
+  },
+
+  // ── Success icon ──
+  successIconWrap: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: '#EAF4EE',
+    borderWidth: 1.5,
+    borderColor: colors.success,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  successIconText: {
+    fontSize: 20,
+    color: colors.success,
+    fontFamily: fonts.bodySemiBold,
+  },
+
+  // ── Error icon ──
+  errorIconWrap: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: colors.dangerBg,
+    borderWidth: 1.5,
+    borderColor: colors.danger,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  errorIconText: {
+    fontSize: 18,
+    color: colors.danger,
+    fontFamily: fonts.bodySemiBold,
+  },
+
+  title: {
+    fontFamily: fonts.display,
+    fontSize: 22,
+    color: colors.textPrimary,
+    textAlign: 'center',
+  },
+  body: {
+    fontFamily: fonts.body,
+    fontSize: 14,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 14 * 1.6,
+  },
+  bodyBold: {
+    fontFamily: fonts.bodyMedium,
+    color: colors.textPrimary,
+  },
+
+  // Spam count dots
+  countRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.bgSunken,
+    borderRadius: radii.pill,
+    paddingVertical: 8,
+    paddingHorizontal: spacing.md,
+  },
+  countDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: 'rgba(42,31,23,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(42,31,23,0.18)',
+  },
+  countDotFilled: {
+    backgroundColor: colors.danger,
+    borderColor: colors.danger,
+  },
+  countLabel: {
+    fontFamily: fonts.mono,
+    fontSize: 11,
+    color: colors.textSecondary,
+    marginLeft: 2,
+  },
+
+  // Buttons
+  btnRow: {
+    flexDirection: 'row',
+    width: '100%',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(42,31,23,0.07)',
+    marginTop: 4,
+  },
+  cancelBtn: {
+    flex: 1,
+    paddingVertical: spacing.md + 2,
+    alignItems: 'center',
+    borderRightWidth: 1,
+    borderRightColor: 'rgba(42,31,23,0.07)',
+  },
+  cancelText: {
+    fontFamily: fonts.body,
+    fontSize: 15,
+    color: colors.textSecondary,
+  },
+  reportConfirmBtn: {
+    flex: 1,
+    paddingVertical: spacing.md + 2,
+    alignItems: 'center',
+    backgroundColor: colors.dangerBg,
+    borderBottomRightRadius: radii.lg,
+  },
+  reportConfirmText: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 15,
+    color: colors.danger,
+  },
+  okBtn: {
+    width: '100%',
+    backgroundColor: colors.brand,
+    borderRadius: radii.pill,
+    paddingVertical: spacing.md + 2,
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  okText: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 15,
+    color: colors.textOnBrand,
+  },
 });

@@ -87,27 +87,14 @@ pub mod chain_feed {
         if ctx.accounts.post_account.spam_count >= SPAM_THRESHOLD {
             ctx.accounts.post_account.is_removed = true;
 
-            // Copy values out of the post_account borrow before CPI
-            let author_key = ctx.accounts.post_account.author;
-            let timestamp  = ctx.accounts.post_account.timestamp;
-            let bump       = ctx.accounts.post_account.bump;
-            let slash_amt  = ctx.accounts.post_account.stake_amount;
+            let slash_amt = ctx.accounts.post_account.stake_amount;
 
-            // All temporaries bound to named variables so they outlive the CPI call
-            let ts_bytes   = timestamp.to_le_bytes();
-            let bump_arr   = [bump];
-            let inner: &[&[u8]] = &[b"post", author_key.as_ref(), &ts_bytes, &bump_arr];
-            let signer_seeds: &[&[&[u8]]] = &[inner];
+            // FIX: system_program::transfer fails for PDAs that hold data
+            // ("from must not carry data"). Direct lamport manipulation is the
+            // correct way to move SOL out of a data-bearing PDA.
+            **ctx.accounts.post_account.to_account_info().try_borrow_mut_lamports()? -= slash_amt;
+            **ctx.accounts.treasury.to_account_info().try_borrow_mut_lamports()? += slash_amt;
 
-            let cpi_ctx = CpiContext::new_with_signer(
-                ctx.accounts.system_program.to_account_info(),
-                system_program::Transfer {
-                    from: ctx.accounts.post_account.to_account_info(),
-                    to:   ctx.accounts.treasury.to_account_info(),
-                },
-                signer_seeds,
-            );
-            system_program::transfer(cpi_ctx, slash_amt)?;
             msg!("Stake slashed to treasury.");
         }
 

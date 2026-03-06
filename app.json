@@ -9,7 +9,7 @@
     "newArchEnabled": false,
     "scheme": "chainfeed",
     "splash": {
-      "image": "./assets/images/logo-with-text.png",
+      "image": "./assets/images/logo-without-text.png",
       "resizeMode": "contain",
       "backgroundColor": "#1C1712"
     },
@@ -19,7 +19,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/logo-without-text.png",
-        "backgroundColor": "#C8775A"
+        "backgroundColor": "#F3EDE6"
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
@@ -34,16 +34,11 @@
               "scheme": "chainfeed"
             }
           ],
-          "category": [
-            "BROWSABLE",
-            "DEFAULT"
-          ]
+          "category": ["BROWSABLE", "DEFAULT"]
         },
         {
           "action": "ASSOCIATE_WALLETS",
-          "category": [
-            "DEFAULT"
-          ]
+          "category": ["DEFAULT"]
         }
       ]
     },
@@ -63,9 +58,7 @@
           }
         }
       ],
-      [
-        "./plugins/withSingleTaskMode"
-      ],
+      ["./plugins/withSingleTaskMode"],
       "expo-font"
     ],
     "extra": {
