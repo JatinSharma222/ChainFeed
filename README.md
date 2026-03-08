@@ -27,7 +27,7 @@ Connect your wallet. Stake 0.001 SOL. Publish to the world.
 
 
 
-https://github.com/user-attachments/assets/19ceeb13-3648-45e7-b726-4ce5b7ef5dfb
+https://github.com/user-attachments/assets/954fb052-49fd-47e5-8c2f-fb11572717ec
 
 
 
